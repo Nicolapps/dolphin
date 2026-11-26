@@ -64,7 +64,8 @@ final class DownloadManager {
 
     init() {
         runtime.onEvent = { [weak self] data in
-            Task { @MainActor in self?.handle(data) }
+            guard let self else { return }
+            Task { @MainActor in self.handle(data) }
         }
         let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "yt-dlp")
         runtime.start(cacheDirectory: caches)
