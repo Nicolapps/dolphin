@@ -48,6 +48,10 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # Python and yt-dlp, which the app embeds: pinned downloads into Support/.
+      - name: Bootstrap Python
+        run: scripts/bootstrap-python.sh
+
       # There are no tests yet, so these only check that the app compiles on both platforms.
       - name: Build (macOS)
         run: |
@@ -110,6 +114,10 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+
+      # Python and yt-dlp, which the app embeds: pinned downloads into Support/.
+      - name: Bootstrap Python
+        run: scripts/bootstrap-python.sh
 
       # Same scheme as `just upload-ios`: the commit count, which only goes up, plus the short
       # hash. App Store Connect refuses a build number it has already seen, so re-running this job
@@ -231,6 +239,10 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # Python and yt-dlp, which the app embeds: pinned downloads into Support/.
+      - name: Bootstrap Python
+        run: scripts/bootstrap-python.sh
+
       # Same build number as the iOS job: App Store Connect counts builds per platform, so the
       # two don't collide.
       - name: Determine version
@@ -273,8 +285,11 @@ jobs:
 
       # The export keeps the entitlements of the archive's signature. Unsigned, the archive has
       # none, and the Mac App Store rejects an app without the App Sandbox. The project turns the
-      # sandbox on with ENABLE_APP_SANDBOX (and read-only access to user-selected files with
-      # ENABLE_USER_SELECTED_FILES), which only apply when Xcode signs, so write them out here
+      # sandbox on with ENABLE_APP_SANDBOX, plus read-only access to user-selected files
+      # (ENABLE_USER_SELECTED_FILES), read-write access to Downloads
+      # (ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER), outgoing connections
+      # (ENABLE_OUTGOING_NETWORK_CONNECTIONS) and JIT for JavaScriptCore
+      # (RUNTIME_EXCEPTION_ALLOW_JIT), which only apply when Xcode signs, so write them out here
       # and sign locally (no certificate needed); the export then re-signs for the App Store.
       # Keep this in sync with the target's capabilities.
       - name: Add entitlements
@@ -285,6 +300,9 @@ jobs:
           # plutil takes a key path, so the dots in the keys are escaped.
           plutil -insert 'com\.apple\.security\.app-sandbox' -bool YES "$entitlements"
           plutil -insert 'com\.apple\.security\.files\.user-selected\.read-only' -bool YES "$entitlements"
+          plutil -insert 'com\.apple\.security\.files\.downloads\.read-write' -bool YES "$entitlements"
+          plutil -insert 'com\.apple\.security\.network\.client' -bool YES "$entitlements"
+          plutil -insert 'com\.apple\.security\.cs\.allow-jit' -bool YES "$entitlements"
           plutil -p "$entitlements"
 
           codesign --force --sign - --entitlements "$entitlements" "$app"

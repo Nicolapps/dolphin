@@ -1,3 +1,6 @@
 build/
 xcuserdata/
 .DS_Store
+# Python and yt-dlp, downloaded by `just bootstrap`
+Support/
+__pycache__/

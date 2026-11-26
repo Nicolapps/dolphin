@@ -10,14 +10,18 @@ commit := `git rev-parse --short HEAD`
 default:
     @just --list
 
+# Download Python and yt-dlp into Support/ (pinned versions; see the script)
+bootstrap *args:
+    scripts/bootstrap-python.sh {{args}}
+
 # Build the Mac app (config: Debug or Release)
-build config="Debug":
+build config="Debug": bootstrap
     xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration {{config}} \
         -destination "platform=macOS" -derivedDataPath {{derived}} -quiet \
         CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} build
 
 # Build the iOS app for the simulator (config: Debug or Release)
-build-ios config="Debug":
+build-ios config="Debug": bootstrap
     xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration {{config}} \
         -destination "generic/platform=iOS Simulator" -derivedDataPath {{derived}} -quiet \
         CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} build
@@ -27,7 +31,7 @@ run config="Debug": (build config)
     open "{{derived}}/Build/Products/{{config}}/dolphin.app"
 
 # Archive a Release build of the Mac app at the current commit and upload it to App Store Connect
-upload:
+upload: bootstrap
     @git diff --quiet HEAD || { echo "Commit your changes first: the build number is the commit count"; exit 1; }
     rm -rf {{derived}}/dolphin-macOS.xcarchive {{derived}}/export-macos
     xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration Release \
@@ -40,7 +44,7 @@ upload:
     @echo "Uploaded macOS build {{build_number}} ({{commit}})"
 
 # Archive a Release build of the iOS app at the current commit and upload it to App Store Connect
-upload-ios:
+upload-ios: bootstrap
     @git diff --quiet HEAD || { echo "Commit your changes first: the build number is the commit count"; exit 1; }
     rm -rf {{derived}}/dolphin-iOS.xcarchive {{derived}}/export-ios
     xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration Release \
