@@ -107,7 +107,11 @@ macosx)
         exit 1
     fi
     echo "Trimming the Python framework"
-    rm -rf "${version_dir:?}/bin" "${version_dir:?}/include" "${version_dir:?}/lib/pkgconfig"
+    # Resources/Python.app is the interpreter as a standalone app, which the app doesn't use. It
+    # must go: the Mac App Store rejects an app containing an executable without the App Sandbox
+    # entitlement. So must the command-line interpreters in bin/.
+    rm -rf "${version_dir:?}/bin" "${version_dir:?}/include" "${version_dir:?}/lib/pkgconfig" \
+        "${version_dir:?}/Resources/Python.app"
     for excluded in test idlelib tkinter turtledemo turtle.py ensurepip; do
         rm -rf "${version_dir:?}/lib/$PYTHON_VER/$excluded"
     done
