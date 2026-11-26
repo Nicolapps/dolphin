@@ -1,0 +1,61 @@
+project := "dolphin.xcodeproj"
+scheme := "dolphin"
+derived := "build"
+# The build number is the commit count, which only goes up, as App Store Connect requires.
+# `git rev-list --reverse HEAD | sed -n <n>p` turns a build number back into its commit.
+build_number := `git rev-list --count HEAD`
+commit := `git rev-parse --short HEAD`
+
+# List available recipes
+default:
+    @just --list
+
+# Build the Mac app (config: Debug or Release)
+build config="Debug":
+    xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration {{config}} \
+        -destination "platform=macOS" -derivedDataPath {{derived}} -quiet \
+        CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} build
+
+# Build the iOS app for the simulator (config: Debug or Release)
+build-ios config="Debug":
+    xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration {{config}} \
+        -destination "generic/platform=iOS Simulator" -derivedDataPath {{derived}} -quiet \
+        CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} build
+
+# Build, then launch the Mac app
+run config="Debug": (build config)
+    open "{{derived}}/Build/Products/{{config}}/dolphin.app"
+
+# Archive a Release build of the Mac app at the current commit and upload it to App Store Connect
+upload:
+    @git diff --quiet HEAD || { echo "Commit your changes first: the build number is the commit count"; exit 1; }
+    rm -rf {{derived}}/dolphin-macOS.xcarchive {{derived}}/export-macos
+    xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration Release \
+        -destination "generic/platform=macOS" -derivedDataPath {{derived}} \
+        -archivePath {{derived}}/dolphin-macOS.xcarchive -allowProvisioningUpdates -quiet \
+        CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} archive
+    xcodebuild -exportArchive -archivePath {{derived}}/dolphin-macOS.xcarchive \
+        -exportOptionsPlist scripts/ExportOptions.plist -exportPath {{derived}}/export-macos \
+        -allowProvisioningUpdates
+    @echo "Uploaded macOS build {{build_number}} ({{commit}})"
+
+# Archive a Release build of the iOS app at the current commit and upload it to App Store Connect
+upload-ios:
+    @git diff --quiet HEAD || { echo "Commit your changes first: the build number is the commit count"; exit 1; }
+    rm -rf {{derived}}/dolphin-iOS.xcarchive {{derived}}/export-ios
+    xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration Release \
+        -destination "generic/platform=iOS" -derivedDataPath {{derived}} \
+        -archivePath {{derived}}/dolphin-iOS.xcarchive -allowProvisioningUpdates -quiet \
+        CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} archive
+    xcodebuild -exportArchive -archivePath {{derived}}/dolphin-iOS.xcarchive \
+        -exportOptionsPlist scripts/ExportOptions.plist -exportPath {{derived}}/export-ios \
+        -allowProvisioningUpdates
+    @echo "Uploaded iOS build {{build_number}} ({{commit}})"
+
+# Upload the App Store Connect API key so CI uploads the iOS and Mac apps to TestFlight
+setup-testflight:
+    scripts/setup-testflight-secrets.sh
+
+# Remove build output
+clean:
+    rm -rf {{derived}}
