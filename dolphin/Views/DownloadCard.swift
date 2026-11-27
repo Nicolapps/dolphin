@@ -54,6 +54,14 @@ struct DownloadCard: View {
                 RoundedRectangle(cornerRadius: Design.thumbnailCornerRadius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
             }
+            .overlay {
+                // A layer of its own, rather than a modifier on the thumbnail only once it's
+                // finished: that would make the thumbnail a new view, without the fade of its
+                // progress, when the download finishes.
+                if let file = download.file {
+                    FileDragHandle(file: file, download: download)
+                }
+            }
             .contentShape(.rect(cornerRadius: Design.thumbnailCornerRadius, style: .continuous))
             .shadow(color: .black.opacity(isLifted ? 0.24 : 0.1), radius: isLifted ? 14 : 5, y: isLifted ? 8 : 2)
             .scaleEffect(isLifted ? 1.025 : 1)
@@ -65,7 +73,6 @@ struct DownloadCard: View {
                     preview(file)
                 }
             }
-            .modifier(FileDragSource(download: download))
             .help(download.file == nil ? Text(verbatim: "") : Text("Click to preview. Drag into another app to use the file there."))
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(download.file == nil ? [] : .isButton)
@@ -261,14 +268,16 @@ struct DownloadCard: View {
     }
 }
 
-/// Lets a finished download be dragged out of the app as its file.
-private struct FileDragSource: ViewModifier {
+/// A finished download's thumbnail as its file, for dragging into other apps: a clear layer over
+/// the thumbnail.
+private struct FileDragHandle: View {
+    let file: URL
     let download: Download
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if let file = download.file {
-            content.onDrag {
+    var body: some View {
+        Color.clear
+            .contentShape(.rect(cornerRadius: Design.thumbnailCornerRadius, style: .continuous))
+            .onDrag {
                 // The file itself, with its type, which apps that take files accept, and its URL,
                 // which is what Finder and file pickers use.
                 NSItemProvider(contentsOf: file) ?? NSItemProvider(object: file as NSURL)
@@ -277,9 +286,6 @@ private struct FileDragSource: ViewModifier {
                     .frame(width: 220)
                     .clipShape(.rect(cornerRadius: 10, style: .continuous))
             }
-        } else {
-            content
-        }
     }
 }
 

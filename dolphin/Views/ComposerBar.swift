@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Where a download starts: a field for the link, what to download, and the download button,
 /// in Liquid Glass. It sits at the top of the window on the Mac and the iPad, and at the bottom
@@ -145,7 +148,7 @@ struct ComposerBar: View {
     private func submit() {
         guard let link else { return }
         withAnimation(.snappy) {
-            manager.add(url: link.absoluteString, kind: format.kind, maxHeight: format.maxHeight)
+            _ = manager.add(url: link.absoluteString, kind: format.kind, maxHeight: format.maxHeight)
         }
         text = ""
         #if os(iOS)

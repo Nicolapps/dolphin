@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import Observation
+#if os(macOS)
+import AppKit
+#endif
 
 /// Runs downloads with yt-dlp, in the embedded Python, and turns what it downloads into files
 /// the user can play: it merges separate video and audio streams, and moves the result to the
@@ -64,6 +67,7 @@ final class DownloadManager {
         let download = Download(url: url.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, maxHeight: maxHeight)
         downloads.insert(download, at: 0)
         start(download)
+        updateDockBadge()
         return download
     }
 
@@ -79,6 +83,7 @@ final class DownloadManager {
         forget(download)
         downloads[index] = retried
         start(retried)
+        updateDockBadge()
     }
 
     func cancel(_ download: Download) {
@@ -99,6 +104,7 @@ final class DownloadManager {
         downloads.removeAll { $0.id == download.id }
         forget(download)
         saveLibrary()
+        updateDockBadge()
     }
 
     /// Removes all but the downloads in progress from the list. The files stay where they are.
@@ -137,11 +143,18 @@ final class DownloadManager {
         saveLibrary()
     }
 
-    /// Loads the cached thumbnail of a download from the library, the first time it's shown.
+    /// Loads the cached thumbnail of a download from the library, the first time it's shown, or
+    /// makes one from the video if there's none (the app quit before saving it).
     func loadThumbnail(for download: Download) async {
-        guard download.thumbnail == nil, download.file != nil, !download.hasLoadedThumbnail else { return }
+        guard download.thumbnail == nil, let file = download.file, !download.hasLoadedThumbnail else { return }
         download.hasLoadedThumbnail = true
-        download.thumbnail = await Thumbnails.load(from: thumbnailFile(for: download.id))
+        let cached = thumbnailFile(for: download.id)
+        if let image = await Thumbnails.load(from: cached) {
+            download.thumbnail = image
+        } else if download.kind == .video, let frame = await Thumbnails.frame(of: file) {
+            download.thumbnail = frame
+            await Thumbnails.save(frame, to: cached)
+        }
     }
 
     private func start(_ download: Download) {
@@ -278,9 +291,11 @@ final class DownloadManager {
             }
             download.totalBytes = fileSize(of: output) ?? download.totalBytes
             download.finishedAt = .now
+            // Its thumbnail is settled below, rather than loaded from the cache by its card.
+            download.hasLoadedThumbnail = true
             finish(download, state: .finished(output))
-            await makeThumbnail(for: download, from: output)
             saveLibrary()
+            await makeThumbnail(for: download, from: output)
         } catch {
             finish(download, state: .failed(error.localizedDescription))
         }
@@ -304,6 +319,16 @@ final class DownloadManager {
         default: break
         }
         try? fileManager.removeItem(at: workDirectory(forJob: download.id))
+        updateDockBadge()
+    }
+
+    /// Shows how many downloads are running on the app's icon in the Dock, which is there even
+    /// when the window is closed.
+    private func updateDockBadge() {
+        #if os(macOS)
+        let count = activeCount
+        NSApplication.shared.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
+        #endif
     }
 
     private func workDirectory(forJob id: String) -> URL {
@@ -359,7 +384,6 @@ final class DownloadManager {
         if download.thumbnail == nil, download.kind == .video {
             download.thumbnail = await Thumbnails.frame(of: file)
         }
-        download.hasLoadedThumbnail = true
         // Unless it was removed from the list in the meantime.
         guard let thumbnail = download.thumbnail, downloads.contains(where: { $0.id == download.id }) else { return }
         await Thumbnails.save(thumbnail, to: thumbnailFile(for: download.id))

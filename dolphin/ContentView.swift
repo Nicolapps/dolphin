@@ -1,9 +1,7 @@
 import Foundation
 import QuickLook
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
+import UniformTypeIdentifiers
 
 /// The app's one screen: the composer, to start downloads, over the library of downloads, in
 /// progress and finished. Links dropped anywhere on it download too.
@@ -53,9 +51,6 @@ struct ContentView: View {
         .sensoryFeedback(.error, trigger: manager.failedCount)
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 420)
-        .onChange(of: manager.activeCount, initial: true) { _, count in
-            NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
-        }
         #endif
     }
 
@@ -92,11 +87,9 @@ struct ContentView: View {
                 EmptyLibraryView(filter: filter)
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            downloadDropped(urls)
-        } isTargeted: { isTargeted in
-            isDropTargeted = isTargeted
-        }
+        .onDrop(of: [.url], delegate: LinkDropDelegate(isTargeted: $isDropTargeted) { link in
+            download(link)
+        })
         .overlay {
             if isDropTargeted {
                 DropTargetOverlay()
@@ -126,16 +119,11 @@ struct ContentView: View {
         #endif
     }
 
-    /// Downloads the links dropped onto the library, in the format chosen in the composer.
-    private func downloadDropped(_ urls: [URL]) -> Bool {
-        let links = urls.filter { $0.isWebLink }
-        guard !links.isEmpty else { return false }
+    /// Downloads a link dropped onto the library, in the format chosen in the composer.
+    private func download(_ link: URL) {
         withAnimation(.snappy) {
-            for link in links {
-                manager.add(url: link.absoluteString, kind: format.kind, maxHeight: format.maxHeight)
-            }
+            _ = manager.add(url: link.absoluteString, kind: format.kind, maxHeight: format.maxHeight)
         }
-        return true
     }
 
     // MARK: - Toolbar
@@ -204,4 +192,46 @@ struct ContentView: View {
         return count > 0 ? Text("^[\(count) item](inflect: true)") : Text(verbatim: "")
     }
     #endif
+}
+
+/// Takes links dragged onto the library, from a browser for one, and downloads them. Files aren't
+/// links to download: a finished download dragged out of the library, on its way to another app,
+/// mustn't light up the library as a place to drop it.
+private struct LinkDropDelegate: DropDelegate {
+    @Binding var isTargeted: Bool
+    let download: @MainActor (URL) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.url]) && !info.hasItemsConforming(to: [.fileURL])
+    }
+
+    func dropEntered(info: DropInfo) {
+        isTargeted = validateDrop(info: info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .copy)
+    }
+
+    func dropExited(info: DropInfo) {
+        isTargeted = false
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        guard validateDrop(info: info) else { return false }
+        // The item providers call back on a background queue.
+        let handler = download
+        for provider in info.itemProviders(for: [.url]) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in
+                    if url.isWebLink {
+                        handler(url)
+                    }
+                }
+            }
+        }
+        return true
+    }
 }
