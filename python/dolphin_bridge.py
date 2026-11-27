@@ -28,6 +28,7 @@ import ctypes
 import json
 import os
 import re
+import time
 import traceback
 
 _EMIT_TYPE = ctypes.CFUNCTYPE(None, ctypes.c_char_p)
@@ -158,20 +159,30 @@ def _download(job):
     os.makedirs(output_dir, exist_ok=True)
 
     audio_only = job.get('kind') == 'audio'
-    stream = {'index': 0, 'count': 1}
+    # The streams being downloaded (video and audio, or just one) and their sizes in bytes, where
+    # known, to report progress across all of them.
+    stream = {'index': 0, 'sizes': [None], 'last_emit': 0.0}
 
     def progress_hook(status):
         if job_id in _cancelled:
             raise JobCancelled()
+        index = stream['index']
+        sizes = stream['sizes']
+        if status['status'] == 'finished':
+            sizes[index] = status.get('total_bytes') or status.get('downloaded_bytes') or sizes[index]
+            return
         if status['status'] != 'downloading':
             return
-        emit(job_id, 'progress',
-             stream=stream['index'],
-             streams=stream['count'],
-             downloaded=status.get('downloaded_bytes'),
-             total=status.get('total_bytes') or status.get('total_bytes_estimate'),
-             speed=status.get('speed'),
-             eta=status.get('eta'))
+        downloaded = status.get('downloaded_bytes') or 0
+        total = status.get('total_bytes') or status.get('total_bytes_estimate')
+        if total:
+            sizes[index] = total
+        # yt-dlp calls this for every chunk: a few updates a second are plenty for the app.
+        now = time.monotonic()
+        if now - stream['last_emit'] < 0.15:
+            return
+        stream['last_emit'] = now
+        emit(job_id, 'progress', **_overall_progress(sizes, index, downloaded, total, status))
 
     options = {
         'format': _AUDIO_FORMAT if audio_only else _video_format(job.get('max_height')),
@@ -196,11 +207,21 @@ def _download(job):
             info = entries[0]
 
         formats = info.get('requested_formats') or [info]
-        stream['count'] = len(formats)
+        stream['sizes'] = [selected.get('filesize') or selected.get('filesize_approx') for selected in formats]
+        heights = [selected.get('height') for selected in formats if selected.get('height')]
+        # What the app shows while the download runs: the title, the thumbnail, how big it is.
+        emit(job_id, 'info',
+             title=info.get('title'),
+             uploader=info.get('uploader') or info.get('channel') or info.get('creator'),
+             duration=info.get('duration'),
+             thumbnails=_thumbnail_urls(info),
+             height=None if audio_only or not heights else max(heights),
+             size=sum(stream['sizes']) if all(stream['sizes']) else None)
         base_name = _safe_file_name(info.get('id') or 'video')
         files = []
         for index, selected in enumerate(formats):
             stream['index'] = index
+            stream['last_emit'] = 0.0
             kind = _stream_kind(selected)
             emit(job_id, 'status', message=f'Downloading {kind}' if len(formats) > 1 else 'Downloading')
             stream_info = ydl._copy_infodict(info)
@@ -230,6 +251,51 @@ def _download(job):
         'audio_only': audio_only,
         'files': files,
     }
+
+
+def _overall_progress(sizes, index, downloaded, total, status):
+    """Progress across all the streams of a download, from the hook's figures for the current one.
+
+    When the size of every stream is known, the fraction is in bytes, so that a large video
+    stream counts for more than the small audio stream after it; otherwise each stream counts
+    the same.
+    """
+    speed = status.get('speed')
+    eta = status.get('eta')
+    fraction = None
+    overall_downloaded = downloaded
+    overall_total = total
+    if all(sizes):
+        overall_total = sum(sizes)
+        overall_downloaded = sum(sizes[:index]) + min(downloaded, sizes[index])
+        fraction = overall_downloaded / overall_total
+        if speed:
+            eta = (overall_total - overall_downloaded) / speed
+    elif total:
+        fraction = (index + min(downloaded / total, 1)) / len(sizes)
+    return {
+        'fraction': None if fraction is None else max(0.0, min(fraction, 1.0)),
+        'downloaded': overall_downloaded,
+        'total': overall_total,
+        'speed': speed,
+        'eta': eta,
+    }
+
+
+def _thumbnail_urls(info, limit=4):
+    """The best few thumbnails, best first: the app tries them in turn, as the largest ones
+    (YouTube's maxresdefault, for one) don't exist for every video."""
+    urls = []
+    if info.get('thumbnail'):
+        urls.append(info['thumbnail'])
+    # yt-dlp sorts thumbnails from worst to best.
+    for thumbnail in reversed(info.get('thumbnails') or []):
+        url = thumbnail.get('url')
+        if url and url.startswith('http') and url not in urls:
+            urls.append(url)
+        if len(urls) >= limit:
+            break
+    return urls
 
 
 def _stream_kind(selected):
