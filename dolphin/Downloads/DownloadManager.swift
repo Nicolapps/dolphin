@@ -42,6 +42,7 @@ final class DownloadManager {
             guard let self else { return }
             Task { @MainActor in self.handle(data) }
         }
+        DownloadNotifications.shared.start()
         loadLibrary()
         let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "yt-dlp")
         runtime.start(cacheDirectory: caches)
@@ -70,6 +71,7 @@ final class DownloadManager {
         downloads.insert(download, at: 0)
         start(download)
         updateDockBadge()
+        DownloadNotifications.shared.requestAuthorizationIfNeeded()
         return download
     }
 
@@ -267,6 +269,7 @@ final class DownloadManager {
             download.totalBytes = event.total.flatMap { Int64(exactly: $0.rounded()) } ?? download.totalBytes
             download.speed = event.speed
             download.timeRemaining = event.eta
+            DockProgress.shared.setNeedsUpdate(from: self)
         case "log":
             if let message = event.message {
                 download.log.append(message)
@@ -318,6 +321,7 @@ final class DownloadManager {
             finish(download, state: .finished(output))
             saveLibrary()
             await makeThumbnail(for: download, from: output)
+            await DownloadNotifications.shared.downloadFinished(download, thumbnail: thumbnailFile(for: download.id))
         } catch {
             finish(download, state: .failed(error.localizedDescription))
         }
@@ -342,15 +346,19 @@ final class DownloadManager {
         }
         try? fileManager.removeItem(at: workDirectory(forJob: download.id))
         updateDockBadge()
+        if case .failed(let message) = state {
+            Task { await DownloadNotifications.shared.downloadFailed(download, message: message) }
+        }
     }
 
     /// Shows how many downloads are running on the app's icon in the Dock, which is there even
-    /// when the window is closed.
+    /// when the window is closed, and how far along they are (`DockProgress`).
     private func updateDockBadge() {
         #if os(macOS)
         let count = activeCount
         NSApplication.shared.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
         #endif
+        DockProgress.shared.setNeedsUpdate(from: self)
     }
 
     private func workDirectory(forJob id: String) -> URL {

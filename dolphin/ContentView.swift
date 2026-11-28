@@ -65,6 +65,16 @@ struct ContentView: View {
                 manager.removeMissingFiles()
             }
         }
+        // The user tapped a download's notification (`DownloadNotifications`). Initially too: the
+        // tap may have launched the app, or brought its window back.
+        .onChange(of: DownloadNotifications.shared.previewRequest, initial: true) { _, id in
+            guard let id else { return }
+            DownloadNotifications.shared.previewRequest = nil
+            if let file = manager.downloads.first(where: { $0.id == id })?.file {
+                detailsDownload = nil
+                previewURL = file
+            }
+        }
         .sensoryFeedback(.success, trigger: manager.finishedCount)
         .sensoryFeedback(.error, trigger: manager.failedCount)
         #if os(macOS)
