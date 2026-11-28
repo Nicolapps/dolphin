@@ -21,21 +21,25 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             library
+                // The window's title, in the Window menu and Mission Control. The Mac's toolbar
+                // shows the composer in its place, as Safari's shows the address field.
                 .navigationTitle("Dolphin")
                 #if os(macOS)
-                .navigationSubtitle(subtitle)
+                .toolbar(removing: .title)
                 #else
                 // A large title and a bar under it don't mix: the bar's edge effect blurs the
                 // title. With the composer at the top (iPad), the title stays in the toolbar.
                 .navigationBarTitleDisplayMode(composerEdge == .top ? .inline : .large)
                 #endif
                 .toolbar { toolbar }
+                #if os(iOS)
                 .safeAreaBar(edge: composerEdge) {
                     ComposerBar()
                         .frame(maxWidth: 720)
                         .padding(.horizontal, Design.contentPadding)
                         .padding(.vertical, 10)
                 }
+                #endif
         }
         // Over everything, the composer included: dropping a link on the link field is the first
         // thing to try.
@@ -109,13 +113,11 @@ struct ContentView: View {
         #endif
     }
 
+    #if os(iOS)
     private var composerEdge: VerticalEdge {
-        #if os(macOS)
-        .top
-        #else
         horizontalSizeClass == .compact ? .bottom : .top
-        #endif
     }
+    #endif
 
     /// Downloads a link dropped onto the window, with the composer's options.
     private func download(_ link: URL) {
@@ -129,6 +131,14 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        #if os(macOS)
+        ToolbarItem(placement: .principal) {
+            ComposerBar()
+                .frame(minWidth: 300, idealWidth: 640, maxWidth: 760)
+        }
+        // The composer has glass of its own.
+        .sharedBackgroundVisibility(.hidden)
+        #endif
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 Section {
@@ -168,17 +178,6 @@ struct ContentView: View {
         case .failed: "yt-dlp couldn’t start"
         }
     }
-
-    #if os(macOS)
-    private var subtitle: Text {
-        let active = manager.activeCount
-        if active > 0 {
-            return Text("Downloading ^[\(active) item](inflect: true)")
-        }
-        let count = manager.downloads.count
-        return count > 0 ? Text("^[\(count) item](inflect: true)") : Text(verbatim: "")
-    }
-    #endif
 }
 
 /// Takes links dropped onto the window, from a browser's address bar or a page, and downloads

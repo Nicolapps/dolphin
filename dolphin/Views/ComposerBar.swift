@@ -5,8 +5,9 @@ import UIKit
 #endif
 
 /// Where a download starts, in Liquid Glass: a field for the link, two options (audio only, and
-/// subtitles in the video's language), and the download button. It sits at the top of the window
-/// on the Mac and the iPad, and at the bottom of the screen on the iPhone, within reach of a thumb.
+/// subtitles in the video's language), and the download button. It's in the toolbar on the Mac,
+/// as Safari's address field is, at the top of the screen on the iPad, and at the bottom on the
+/// iPhone, within reach of a thumb.
 struct ComposerBar: View {
     @Environment(DownloadManager.self) private var manager
     @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
