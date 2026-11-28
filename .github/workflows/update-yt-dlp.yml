@@ -1,7 +1,7 @@
 name: Update yt-dlp
 
 # yt-dlp breaks as sites (YouTube first) change, and the app embeds the version pinned in
-# scripts/bootstrap-python.sh. Every day, this checks PyPI for a newer yt-dlp and, if there is
+# scripts/bootstrap-python.sh. Twice a month, this checks PyPI for a newer yt-dlp and, if there is
 # one, opens a pull request (or updates the open one) from the `update-yt-dlp` branch that pins it,
 # with the yt-dlp-ejs version it requires and the latest certifi (scripts/update-yt-dlp.py).
 #
@@ -15,7 +15,9 @@ name: Update yt-dlp
 
 on:
   schedule:
-    - cron: "37 5 * * *"
+    # The 1st and 15th of each month (cron has no "every two weeks"); run it by hand for a fix
+    # that can't wait.
+    - cron: "37 5 1,15 * *"
   workflow_dispatch:
 
 permissions: {}
@@ -101,8 +103,8 @@ jobs:
           git show --stat HEAD
 
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          # Leave the branch alone when it already has these pins, so that its builds don't rerun
-          # every day.
+          # Leave the branch alone when it already has these pins, so that its builds don't run
+          # again for nothing.
           if git fetch --quiet "$remote" "refs/heads/$BRANCH" 2>/dev/null \
             && git diff --quiet FETCH_HEAD HEAD -- scripts/bootstrap-python.sh; then
             echo "The $BRANCH branch already has these pins."
