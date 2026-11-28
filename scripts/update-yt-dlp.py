@@ -115,8 +115,9 @@ def main():
         [f'- **{name}** {old} → {new} ([release](https://pypi.org/project/{name}/{new}/))' for name, old, new in changes]
         + ['', f'yt-dlp {versions["yt-dlp"]} pins yt-dlp-ejs {versions["yt-dlp-ejs"]}, the challenge solver '
                'that `dolphin_jsc.py` runs in JavaScriptCore.',
-           '', 'Opened by the *Update yt-dlp* workflow (`scripts/update-yt-dlp.py`). Before merging, try a '
-               'YouTube download in a build of this branch: merging uploads it to TestFlight.']
+           '', 'Opened by the *Update yt-dlp* workflow (`scripts/update-yt-dlp.py`), which turns on auto-merge: '
+               'this merges, and uploads to TestFlight, once the required checks pass. To hold it, turn '
+               'auto-merge off on this pull request.']
     ) if changes else ''
 
     if changes:

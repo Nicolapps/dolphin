@@ -15,7 +15,12 @@ Dependabot (`.github/dependabot.yml`) keeps the SHA-pinned actions current with 
 
 ## Updating yt-dlp
 
-yt-dlp breaks as sites change, YouTube first, and the app embeds the version pinned in `scripts/bootstrap-python.sh`. Every day, `update-yt-dlp.yml` runs `scripts/update-yt-dlp.py`, which compares the pin with the latest release on PyPI. When there's a newer one, it pins it, with the `yt-dlp-ejs` version that release requires (the challenge solver `dolphin_jsc.py` runs) and the latest certifi, each with its wheel's URL and SHA-256, and pushes that to the `update-yt-dlp` branch, with a pull request against `main`. A newer release while the pull request is open updates the same branch and pull request. The pull request runs `ci.yml` and `python.yml` like any other; try a YouTube download in a build before merging, since merging uploads to TestFlight. The workflow never pushes to `main`.
+yt-dlp breaks as sites change, YouTube first, and the app embeds the version pinned in `scripts/bootstrap-python.sh`. Every day, `update-yt-dlp.yml` runs `scripts/update-yt-dlp.py`, which compares the pin with the latest release on PyPI. When there's a newer one, it pins it, with the `yt-dlp-ejs` version that release requires (the challenge solver `dolphin_jsc.py` runs) and the latest certifi, each with its wheel's URL and SHA-256, and pushes that to the `update-yt-dlp` branch, with a pull request against `main`. A newer release while the pull request is open updates the same branch and pull request. The pull request runs `ci.yml` and `python.yml` like any other, and the workflow turns on auto-merge, so GitHub merges it once the checks that `main` requires have passed; the push to `main` then uploads the update to TestFlight. To hold an update, turn auto-merge off on its pull request. The workflow itself never pushes to `main`.
+
+Auto-merge needs two things in the repository's settings, or the pull request just waits for you (the workflow warns):
+
+- *Settings › General › Pull Requests*: tick **Allow auto-merge**.
+- *Settings › Rules › Rulesets*: a branch ruleset on the default branch with **Require a pull request before merging** (0 approvals, or the update waits for yours) and **Require status checks to pass** with `Build`, `Test`, `actionlint` and `zizmor`. Without required checks, GitHub would have nothing to wait for, so the workflow doesn't turn auto-merge on. Leave the bypass list empty: that also keeps the app from pushing to `main` directly.
 
 `just update-yt-dlp` does the same in your checkout, without the pull request (`just update-yt-dlp --yt-dlp 2026.11.23` pins a given version).
 
@@ -27,9 +32,9 @@ GitHub doesn't start workflows for pushes and pull requests made with a workflow
 2. On the app's page, note the **Client ID**, and under *Private keys*, generate a private key (a `.pem` file).
 3. *Install App* › install it on this repository only.
 4. In the repository's *Settings › Secrets and variables › Actions*, add the variable `UPDATE_APP_CLIENT_ID` with the client ID, and the secret `UPDATE_APP_PRIVATE_KEY` with the whole `.pem` file. With the GitHub CLI: `gh variable set UPDATE_APP_CLIENT_ID --body Iv23…` and `gh secret set UPDATE_APP_PRIVATE_KEY < dolphin-updater.private-key.pem`.
-5. Run the workflow once: `gh workflow run update-yt-dlp.yml`.
+5. Set up auto-merge as above, then run the workflow once: `gh workflow run update-yt-dlp.yml`.
 
-Until then, the workflow fails with *GitHub App not set up* whenever there's a new yt-dlp. The token it creates only lasts the job, and only has the two permissions above, on this repository. Those include pushing to `main`, which the workflow doesn't do: to make sure of it, a [ruleset](https://docs.github.com/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) on `main` that requires pull requests, without the app in its bypass list, enforces it.
+Until then, the workflow fails with *GitHub App not set up* whenever there's a new yt-dlp. The token it creates only lasts the job, and only has the two permissions above, on this repository. Those would include pushing to `main`, which the workflow doesn't do, and which the ruleset above rules out. Merging with the app's token rather than `GITHUB_TOKEN` matters too: the push to `main` it makes starts `ci.yml`, and so the TestFlight upload.
 
 The other ways around `GITHUB_TOKEN`: a fine-grained personal access token works the same way with less setup (one secret), but it acts as you (the pull requests and commits are yours), expires and has to be renewed, and has your access. Dispatching `ci.yml` on the branch from the workflow would work with `GITHUB_TOKEN`, but `ci.yml`'s manual runs upload to TestFlight.
 

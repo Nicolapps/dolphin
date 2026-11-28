@@ -9,8 +9,9 @@ name: Update yt-dlp
 # GitHub doesn't run workflows for pull requests opened or pushed with GITHUB_TOKEN, so ci.yml
 # and python.yml wouldn't build and test the update. See docs/ci-cd.md to set up the app.
 #
-# This workflow only ever pushes to the `update-yt-dlp` branch, never to main: merging the pull
-# request is what uploads the update to TestFlight.
+# This workflow only ever pushes to the `update-yt-dlp` branch, never to main. It turns on
+# auto-merge, so that GitHub merges the pull request once the checks main requires have passed,
+# which uploads the update to TestFlight.
 
 on:
   schedule:
@@ -111,6 +112,7 @@ jobs:
           fi
 
       - name: Open the pull request
+        id: pull-request
         if: steps.update.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -126,3 +128,28 @@ jobs:
             url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" --title "$TITLE" --body "$BODY")
           fi
           echo "Pull request: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # GitHub merges the pull request once the checks that main's ruleset requires have passed.
+      # The GraphQL mutation, unlike `gh pr merge --auto`, never merges right away: with no required
+      # checks (or auto-merge off in the repository's settings), it fails, and the pull request
+      # waits for a person. Merged with the app's token, the push to main starts ci.yml, which
+      # uploads to TestFlight.
+      - name: Turn on auto-merge
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          URL: ${{ steps.pull-request.outputs.url }}
+        run: |
+          id=$(gh pr view "$URL" --json id --jq .id)
+          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
+          if gh api graphql -f id="$id" -f query='
+              mutation($id: ID!) {
+                enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE}) {
+                  pullRequest { autoMergeRequest { enabledAt } }
+                }
+              }' >/dev/null; then
+            echo "Auto-merge is on: the pull request merges once its required checks pass." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Auto-merge not on::Allow auto-merge in the repository's settings and require checks on main (see docs/ci-cd.md). The pull request waits for a person."
+          fi
