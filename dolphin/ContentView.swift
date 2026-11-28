@@ -63,6 +63,28 @@ struct ContentView: View {
                 manager.removeMissingFiles()
             }
         }
+        // Links shared from other apps (see Shared/SharedLinks.swift): on the Mac, the share
+        // extension opens an app link; on iOS, it leaves the link in the shared inbox.
+        .onOpenURL { url in
+            if let link = AppLink.linkToDownload(in: url) {
+                download(link)
+            }
+        }
+        // In the window that's open, rather than in a new one.
+        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+        #if os(iOS)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active {
+                downloadSharedLinks()
+            }
+        }
+        .task {
+            SharedInbox.startObserving()
+            for await _ in NotificationCenter.default.notifications(named: .sharedLinksDidArrive) {
+                downloadSharedLinks()
+            }
+        }
+        #endif
         .sensoryFeedback(.success, trigger: manager.finishedCount)
         .sensoryFeedback(.error, trigger: manager.failedCount)
         #if os(macOS)
@@ -119,13 +141,23 @@ struct ContentView: View {
     }
     #endif
 
-    /// Downloads a link dropped onto the window, with the composer's options.
+    /// Downloads a link dropped onto the window or shared from another app, with the composer's
+    /// options.
     private func download(_ link: URL) {
         withAnimation(.snappy) {
             _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
                             includesSubtitles: subtitles && !audioOnly)
         }
     }
+
+    #if os(iOS)
+    /// Downloads the links shared to Dolphin while it wasn't active, in the order they came.
+    private func downloadSharedLinks() {
+        for link in SharedInbox.takeLinks() {
+            download(link)
+        }
+    }
+    #endif
 
     // MARK: - Toolbar
 

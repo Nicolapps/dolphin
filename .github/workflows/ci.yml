@@ -142,8 +142,8 @@ jobs:
 
       # Unsigned: when xcodebuild signs at archive time with the API key, it tries to create an
       # iOS App Development profile and Apple refuses the key ("Authentication failed"). The
-      # key only works for exporting, so signing waits until then. The app has no entitlements
-      # on iOS, so there's nothing to add back before the export.
+      # key only works for exporting, so signing waits until then, and the entitlements are added
+      # back in the next step.
       - name: Archive
         env:
           BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
@@ -162,6 +162,24 @@ jobs:
             "DEVELOPMENT_TEAM=$APPLE_TEAM_ID" \
             CODE_SIGNING_ALLOWED=NO \
             | xcbeautify --renderer github-actions
+
+      # The export keeps the entitlements of the archive's signature, and an unsigned archive has
+      # none. On iOS, the app and its share extension (DolphinShare.appex) share an app group, where
+      # the extension leaves the links shared to Dolphin for the app to download. So sign the
+      # bundles locally (no certificate needed), from the inside out: the frameworks, which have
+      # no entitlements, then the extension and the app with their entitlements files from the
+      # repository. The export then re-signs everything for the App Store.
+      - name: Add entitlements
+        run: |
+          app="$ARCHIVE_PATH/Products/Applications/Dolphin.app"
+          for framework in "$app"/Frameworks/*.framework; do
+            codesign --force --sign - "$framework"
+          done
+          codesign --force --sign - --entitlements ShareExtension/ShareExtension-iOS.entitlements \
+            "$app/PlugIns/DolphinShare.appex"
+          codesign --force --sign - --entitlements dolphin/dolphin-iOS.entitlements "$app"
+          codesign -d --entitlements - "$app/PlugIns/DolphinShare.appex" | grep -F group.dev.ettlin.nicolas.dolphin
+          codesign -d --entitlements - "$app" | grep -F group.dev.ettlin.nicolas.dolphin
 
       # Automatic signing with the API key: Xcode uses the team's cloud-managed distribution
       # certificate and creates or updates the App Store provisioning profiles itself, so no
@@ -291,10 +309,19 @@ jobs:
       # (ENABLE_OUTGOING_NETWORK_CONNECTIONS) and JIT for JavaScriptCore
       # (RUNTIME_EXCEPTION_ALLOW_JIT), which only apply when Xcode signs, so write them out here
       # and sign locally (no certificate needed); the export then re-signs for the App Store.
-      # Keep this in sync with the target's capabilities.
+      # The share extension (DolphinShare.appex) needs the App Sandbox too, and nothing else: it
+      # hands links to the app by opening a dolphin:// link. It's inside the app, so it's signed
+      # first. Keep this in sync with the targets' capabilities.
       - name: Add entitlements
         run: |
           app="$ARCHIVE_PATH/Products/Applications/Dolphin.app"
+          extension="$app/Contents/PlugIns/DolphinShare.appex"
+          extension_entitlements="$RUNNER_TEMP/macos-share.entitlements"
+          plutil -create xml1 "$extension_entitlements"
+          plutil -insert 'com\.apple\.security\.app-sandbox' -bool YES "$extension_entitlements"
+          codesign --force --sign - --entitlements "$extension_entitlements" "$extension"
+          codesign -d --entitlements - "$extension" | grep -F app-sandbox
+
           entitlements="$RUNNER_TEMP/macos.entitlements"
           plutil -create xml1 "$entitlements"
           # plutil takes a key path, so the dots in the keys are escaped.
