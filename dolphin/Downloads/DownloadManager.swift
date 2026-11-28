@@ -173,6 +173,7 @@ final class DownloadManager {
             "output_dir": workDirectory(forJob: download.id).path,
             "audio_only": download.kind == .audio,
             "subtitles": download.includesSubtitles,
+            "av1": VideoDecoding.supportsAV1,
         ])
     }
 

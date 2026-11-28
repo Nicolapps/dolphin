@@ -18,7 +18,8 @@ yt-dlp can't merge the separate video and audio streams that sites like YouTube 
 ffmpeg, which the app doesn't ship. So the download job only downloads the selected streams, each
 to its own file, and the app merges them with AVFoundation. The format selection prefers H.264
 and AAC in MP4 containers, which AVFoundation can merge without re-encoding and every Apple
-device can play.
+device can play; on devices that decode AV1 in hardware, it takes AV1 in MP4 instead when that's
+a higher resolution (YouTube's 1440p and 4K).
 """
 
 from __future__ import annotations
@@ -114,8 +115,9 @@ def _describe_error(error: Exception) -> str:
 # Format selection: the best video. `[protocol^=http]` keeps to plain HTTPS downloads: without
 # ffmpeg, HLS and DASH-manifest downloads are saved as raw segment dumps that AVFoundation may not
 # open.
+_AAC_AUDIO = 'ba[acodec^=mp4a][ext=m4a][protocol^=http]'
 _VIDEO_FORMAT = '/'.join([
-    'bv[vcodec^=avc1][ext=mp4][protocol^=http]+ba[acodec^=mp4a][ext=m4a][protocol^=http]',
+    f'bv[vcodec^=avc1][ext=mp4][protocol^=http]+{_AAC_AUDIO}',
     'b[vcodec^=avc1][acodec^=mp4a][ext=mp4][protocol^=http]',
     # Anything else in an MP4 container, then anything at all.
     'b[ext=mp4][protocol^=http]',
@@ -124,6 +126,27 @@ _VIDEO_FORMAT = '/'.join([
 ])
 
 _AUDIO_FORMAT = 'ba[acodec^=mp4a][ext=m4a][protocol^=http]/ba[ext=m4a]/ba[ext=mp4]/ba/b'
+
+
+def _video_format(formats, allow_av1):
+    """The format selection for a video, given its formats.
+
+    YouTube serves resolutions above 1080p only in VP9 and AV1. AV1 in MP4 merges with AAC audio
+    the same way H.264 does, but only plays on devices that decode it (Apple M3 or A17 Pro and
+    later), so the app allows it only on those, and it's taken only when it's a higher resolution
+    than the best H.264 stream: at the same resolution, H.264 is the file that plays everywhere
+    it's copied to.
+    """
+    if not allow_av1:
+        return _VIDEO_FORMAT
+    h264_height = max((f.get('height') or 0 for f in formats if _is_h264(f)), default=0)
+    av1 = f'bv[vcodec^=av01][ext=mp4][protocol^=http][height>{h264_height}]+{_AAC_AUDIO}'
+    return f'{av1}/{_VIDEO_FORMAT}'
+
+
+def _is_h264(selected):
+    return ((selected.get('vcodec') or '').startswith('avc1') and selected.get('ext') == 'mp4'
+            and (selected.get('protocol') or '').startswith('http'))
 
 
 class _Logger:
@@ -154,6 +177,7 @@ def _download(job):
     os.makedirs(output_dir, exist_ok=True)
 
     audio_only = bool(job.get('audio_only'))
+    allow_av1 = bool(job.get('av1'))
     # The streams being downloaded (video and audio, or just one) and their sizes in bytes, where
     # known, to report progress across all of them.
     stream = {'index': 0, 'sizes': [None], 'last_emit': 0.0}
@@ -180,7 +204,10 @@ def _download(job):
         emit(job_id, 'progress', **_overall_progress(sizes, index, downloaded, total, status))
 
     options = {
-        'format': _AUDIO_FORMAT if audio_only else _VIDEO_FORMAT,
+        # The video's selection depends on its formats, which yt-dlp passes to a function (`ydl`
+        # is set below, before yt-dlp calls it).
+        'format': _AUDIO_FORMAT if audio_only else (
+            lambda ctx: ydl.build_format_selector(_video_format(ctx['formats'], allow_av1))(ctx)),
         'noplaylist': True,
         'logger': _Logger(job_id),
         'progress_hooks': [progress_hook],
