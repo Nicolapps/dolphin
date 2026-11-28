@@ -8,6 +8,8 @@ Not for the App Store: Apple doesn't allow apps like this one. Install it from X
 
 Paste a link into the bar at the top of the window (at the bottom of the screen on iPhone) and press Return. On the Mac and iPad, you can also drop links from a browser anywhere on the window. ⌘L puts the cursor in the link field.
 
+From other apps, share a page or a link to **Dolphin** in the share sheet (Safari, YouTube, …) or, on the Mac, in the Share menu. On the Mac, Dolphin opens and starts the download. On iPhone and iPad, Dolphin can't be opened from the share sheet: the link waits, and starts downloading as soon as you open Dolphin (right away if Dolphin is open beside the share sheet on iPad). Either way, the download takes the options set next to the link field. Links of the form `dolphin://download?url=<link>` start a download too, from Shortcuts for example.
+
 Dolphin downloads the best video there is in H.264 (see *No ffmpeg* below). Next to the link field, two toggles, which Dolphin remembers:
 
 - **Audio only** (♪) downloads just the sound, as an M4A file.
@@ -29,6 +31,7 @@ Finished downloads stay in the library between launches, with their thumbnails (
 - **Files** go to Downloads on the Mac, and to the app's folder in the Files app on iOS.
 - **Subtitles**: `dolphin_bridge.py` tells the video's language from its audio track (or YouTube's original-language captions), picks the subtitles in it from what yt-dlp found, downloads them with yt-dlp's networking, and turns them into SubRip (from SubRip, WebVTT or YouTube's JSON, whose automatic captions it shows a line at a time).
 - **Thumbnails** are the site's own, which `dolphin_bridge.py` reports as soon as yt-dlp has read the video's details (`Thumbnails.swift` fetches the best one that exists), or else a frame from the downloaded video.
+- **The share extension** (`ShareExtension/`, one target for iOS and macOS) only finds the link in what's shared: downloads need the embedded Python, far more memory than an extension may use, and must outlive the share sheet. On the Mac, an extension can open its app, so it opens a `dolphin://download?url=…` link with Dolphin. On iOS it can't, so it leaves the link in a folder of the app group that it shares with the app (`group.dev.ettlin.nicolas.dolphin`), and Dolphin downloads what's there whenever it becomes active, or right away when the extension signals it with a Darwin notification. See `Shared/SharedLinks.swift`, which both targets compile.
 - **The interface** is SwiftUI with Liquid Glass: `ContentView.swift` lays out the library grid under the composer bar (`Views/ComposerBar.swift`), and `Views/DownloadCard.swift` is a download, which drags out as its file once finished.
 
 ## Development
