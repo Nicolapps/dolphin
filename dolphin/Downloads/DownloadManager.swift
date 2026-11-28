@@ -71,9 +71,10 @@ final class DownloadManager {
     // MARK: - Downloads
 
     @discardableResult
-    func add(url: String, kind: Download.Kind, includesSubtitles: Bool) -> Download {
+    func add(url: String, kind: Download.Kind, includesSubtitles: Bool, maxHeight: Int? = nil,
+             allowsAV1: Bool = true) -> Download {
         let download = Download(url: url.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind,
-                                includesSubtitles: includesSubtitles)
+                                includesSubtitles: includesSubtitles, maxHeight: maxHeight, allowsAV1: allowsAV1)
         downloads.insert(download, at: 0)
         start(download)
         #if os(iOS)
@@ -88,7 +89,8 @@ final class DownloadManager {
     func retry(_ download: Download) {
         guard !download.state.isActive, download.file == nil,
               let index = downloads.firstIndex(where: { $0.id == download.id }) else { return }
-        let retried = Download(url: download.url, kind: download.kind, includesSubtitles: download.includesSubtitles)
+        let retried = Download(url: download.url, kind: download.kind, includesSubtitles: download.includesSubtitles,
+                               maxHeight: download.maxHeight, allowsAV1: download.allowsAV1)
         retried.title = download.title
         retried.uploader = download.uploader
         retried.duration = download.duration
@@ -198,14 +200,19 @@ final class DownloadManager {
     }
 
     private func start(_ download: Download) {
-        runtime.run(job: [
+        var job: [String: Any] = [
             "id": download.id,
             "action": "download",
             "url": download.url,
             "output_dir": workDirectory(forJob: download.id).path,
             "audio_only": download.kind == .audio,
             "subtitles": download.includesSubtitles,
-        ])
+            "av1": download.allowsAV1 && VideoDecoding.supportsAV1,
+        ]
+        if let maxHeight = download.maxHeight {
+            job["max_height"] = maxHeight
+        }
+        runtime.run(job: job)
     }
 
     /// Drops what the app keeps about a download besides its file: its thumbnail.

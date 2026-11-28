@@ -14,6 +14,8 @@ struct ContentView: View {
     #endif
     @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
     @AppStorage(DownloadOptions.subtitlesKey) private var subtitles = false
+    @AppStorage(DownloadOptions.resolutionKey) private var resolution = VideoResolution.best
+    @AppStorage(DownloadOptions.h264OnlyKey) private var h264Only = false
     @State private var previewURL: URL?
     @State private var detailsDownload: Download?
     @State private var isDropTargeted = false
@@ -156,7 +158,8 @@ struct ContentView: View {
     private func download(_ link: URL) {
         withAnimation(.snappy) {
             _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
-                            includesSubtitles: subtitles && !audioOnly)
+                            includesSubtitles: subtitles && !audioOnly,
+                            maxHeight: resolution.effective.maxHeight, allowsAV1: !h264Only)
         }
     }
 

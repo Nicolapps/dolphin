@@ -10,8 +10,9 @@ Paste a link into the bar at the top of the window (at the bottom of the screen 
 
 From other apps, share a page or a link to **Dolphin** in the share sheet (Safari, YouTube, …) or, on the Mac, in the Share menu. On the Mac, Dolphin opens and starts the download. On iPhone and iPad, Dolphin can't be opened from the share sheet: the link waits, and starts downloading as soon as you open Dolphin (right away if Dolphin is open beside the share sheet on iPad). Either way, the download takes the options set next to the link field. Links of the form `dolphin://download?url=<link>` start a download too, from Shortcuts for example.
 
-Dolphin downloads the best video there is in H.264 (see *No ffmpeg* below). Next to the link field, two toggles, which Dolphin remembers:
+Dolphin downloads the best video there is in H.264 (see *No ffmpeg* below), or in AV1 when that's a higher resolution and the device decodes AV1 in hardware: Macs with an M3 or later, and iPhones and iPads with an A17 Pro, M4 or later. That's how YouTube's 1440p and 4K come through. AV1 files only play on devices that decode AV1, so a 4K file from a recent Mac won't play on an older iPhone or an Intel Mac; everything up to 1080p stays H.264, which plays everywhere. Next to the link field, options that Dolphin remembers:
 
+- **Quality** (the button that reads *Best*) caps the resolution: 4K and 1440p (on devices that decode AV1), 1080p, 720p or 480p. If a video has nothing that small, Dolphin downloads the best there is. On devices that decode AV1, it also chooses the format: *Highest Resolution* takes AV1 above 1080p, *Most Compatible* keeps to H.264, up to 1080p, for files to send to other devices.
 - **Audio only** (♪) downloads just the sound, as an M4A file.
 - **Subtitles** (the speech bubble) also downloads subtitles in the language spoken in the video, never a translation: the video's own subtitles if it has some, automatic ones otherwise, such as YouTube's captions. They're saved as a SubRip file next to the video (`Title.mp4`, `Title.en.srt`), which players such as IINA and VLC, and video editors, pick up.
 
@@ -27,7 +28,7 @@ Finished downloads stay in the library between launches, with their thumbnails (
 
 - **Python**: the app embeds CPython 3.14 from BeeWare's [Python-Apple-support](https://github.com/beeware/Python-Apple-support) (`PythonRuntime.swift`) and runs yt-dlp as ordinary Python code, on a thread of its own. `python/dolphin_bridge.py` is the glue: Swift sends it jobs, and it reports progress and results back through C callbacks.
 - **JavaScript**: yt-dlp needs a JavaScript runtime to solve YouTube's signature challenges, and normally starts Deno or Node for it, which iOS doesn't allow. `python/dolphin_jsc.py` is a yt-dlp challenge provider that hands the same solver script (from the `yt-dlp-ejs` package) to JavaScriptCore instead (`JavaScriptEngine.swift`).
-- **No ffmpeg**: yt-dlp picks H.264 video and AAC audio in MP4 containers, and `MediaMerger.swift` combines the two streams with AVFoundation, without re-encoding. That caps YouTube at 1080p (higher resolutions are VP9 or AV1 only), in exchange for files that play everywhere on Apple devices.
+- **No ffmpeg**: yt-dlp picks H.264 video and AAC audio in MP4 containers, and `MediaMerger.swift` combines the two streams with AVFoundation, without re-encoding. YouTube serves resolutions above 1080p only in VP9 and AV1, so on devices that decode AV1 in hardware (`VideoDecoding.swift` asks VideoToolbox, and the app passes the answer in each job), `dolphin_bridge.py` takes AV1 in MP4 instead when it's a higher resolution than the best H.264 stream; it merges the same way. Elsewhere, YouTube stops at 1080p, in exchange for files that play on every Apple device.
 - **Files** go to Downloads on the Mac, and to the app's folder in the Files app on iOS.
 - **Subtitles**: `dolphin_bridge.py` tells the video's language from its audio track (or YouTube's original-language captions), picks the subtitles in it from what yt-dlp found, downloads them with yt-dlp's networking, and turns them into SubRip (from SubRip, WebVTT or YouTube's JSON, whose automatic captions it shows a line at a time).
 - **Thumbnails** are the site's own, which `dolphin_bridge.py` reports as soon as yt-dlp has read the video's details (`Thumbnails.swift` fetches the best one that exists), or else a frame from the downloaded video.
@@ -37,6 +38,8 @@ Finished downloads stay in the library between launches, with their thumbnails (
 ## Development
 
 Python and the Python packages aren't in the repository: `just bootstrap` downloads pinned versions into `Support/` (see `scripts/bootstrap-python.sh`, where the versions and checksums are). yt-dlp keeps up with sites that change, so it needs updating often: a scheduled workflow opens a pull request when there's a new release (see [docs/ci-cd.md](docs/ci-cd.md)), and `just update-yt-dlp` does the same locally, pinning the latest yt-dlp, the `yt-dlp-ejs` it requires and the latest certifi.
+
+The format selection has tests, with made-up format lists, to run against the pinned yt-dlp (`pip install yt-dlp==<version>` in a virtual environment): `python -m unittest discover tests`.
 
 Then open `dolphin.xcodeproj` in Xcode and run the *dolphin* scheme on a Mac or an iOS destination. The *Embed Python* build phase (`scripts/embed-python.sh`) copies the standard library, the packages and `python/` into the app. With [just](https://github.com/casey/just):
 
