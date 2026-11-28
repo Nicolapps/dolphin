@@ -34,6 +34,10 @@ final class Download: Identifiable {
     let kind: Kind
     /// Whether to download subtitles in the video's language with it.
     let includesSubtitles: Bool
+    /// The height of the video at most, in pixels, or nil for the best there is.
+    let maxHeight: Int?
+    /// Whether AV1 may be downloaded above H.264's resolutions, on devices that decode it.
+    let allowsAV1: Bool
     let createdAt: Date
 
     var title: String?
@@ -65,11 +69,14 @@ final class Download: Identifiable {
     /// Whether the app has tried to load the cached thumbnail of a finished download.
     @ObservationIgnored var hasLoadedThumbnail = false
 
-    init(id: String = UUID().uuidString, url: String, kind: Kind, includesSubtitles: Bool, createdAt: Date = .now) {
+    init(id: String = UUID().uuidString, url: String, kind: Kind, includesSubtitles: Bool,
+         maxHeight: Int? = nil, allowsAV1: Bool = true, createdAt: Date = .now) {
         self.id = id
         self.url = url
         self.kind = kind
         self.includesSubtitles = includesSubtitles
+        self.maxHeight = maxHeight
+        self.allowsAV1 = allowsAV1
         self.createdAt = createdAt
     }
 

@@ -61,11 +61,11 @@ class FormatSelectionTests(unittest.TestCase):
     def setUp(self):
         self.ydl = YoutubeDL({'quiet': True, 'no_warnings': True})
 
-    def select(self, formats, allow_av1):
+    def select(self, formats, allow_av1, max_height=None):
         info = {'id': 'test', 'formats': [dict(f) for f in formats]}
         self.ydl.sort_formats(info)
         formats = info['formats']
-        spec = dolphin_bridge._video_format(formats, allow_av1)
+        spec = dolphin_bridge._video_format(formats, allow_av1, max_height)
         selected = self.ydl._select_formats(formats, self.ydl.build_format_selector(spec))
         self.assertTrue(selected, 'nothing selected')
         chosen = selected[0]
@@ -111,6 +111,28 @@ class FormatSelectionTests(unittest.TestCase):
                    {**video('sd', 360, 'avc1.42001E'), 'acodec': 'mp4a.40.2'}]
         self.assertEqual(self.select(formats, allow_av1=True), ['hd'])
         self.assertEqual(self.select(formats, allow_av1=False), ['hd'])
+
+    def test_max_height(self):
+        formats = UP_TO_1080 + ABOVE_1080 + AUDIO
+        # Within H.264's resolutions: H.264, whether AV1 is allowed or not.
+        for allow_av1 in (True, False):
+            self.assertEqual(self.select(formats, allow_av1, max_height=1080), ['137', '140'])
+            self.assertEqual(self.select(formats, allow_av1, max_height=720), ['136', '140'])
+        # Above them: AV1 up to the limit, H.264's best without AV1.
+        self.assertEqual(self.select(formats, True, max_height=1440), ['400', '140'])
+        self.assertEqual(self.select(formats, False, max_height=1440), ['137', '140'])
+        self.assertEqual(self.select(formats, True, max_height=2160), ['401', '140'])
+
+    def test_max_height_with_av1_above_a_lower_h264(self):
+        # H.264 up to 720p, AV1 up to 1080p: a 1080p limit takes AV1's 1080p, 720p takes H.264.
+        formats = [f for f in UP_TO_1080 if f['height'] <= 720 or not f['vcodec'].startswith('avc1')] + AUDIO
+        self.assertEqual(self.select(formats, True, max_height=1080), ['399', '140'])
+        self.assertEqual(self.select(formats, True, max_height=720), ['136', '140'])
+
+    def test_max_height_below_everything(self):
+        # Nothing that small: the best there is, rather than no download.
+        formats = [{**video('hd', 720, 'avc1.64001F'), 'acodec': 'mp4a.40.2'}]
+        self.assertEqual(self.select(formats, True, max_height=480), ['hd'])
 
     def test_format_option_as_a_function(self):
         # What _download passes yt-dlp: a function of the formats, through yt-dlp's own processing.

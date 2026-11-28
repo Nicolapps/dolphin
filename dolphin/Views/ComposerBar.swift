@@ -4,14 +4,16 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Where a download starts, in Liquid Glass: a field for the link, two options (audio only, and
-/// subtitles in the video's language), and the download button. It's in the toolbar on the Mac,
+/// Where a download starts, in Liquid Glass: a field for the link, the options (the video's
+/// quality, audio only, and subtitles in the video's language), and the download button. It's in the toolbar on the Mac,
 /// as Safari's address field is, at the top of the screen on the iPad, and at the bottom on the
 /// iPhone, within reach of a thumb.
 struct ComposerBar: View {
     @Environment(DownloadManager.self) private var manager
     @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
     @AppStorage(DownloadOptions.subtitlesKey) private var subtitles = false
+    @AppStorage(DownloadOptions.resolutionKey) private var resolution = VideoResolution.best
+    @AppStorage(DownloadOptions.h264OnlyKey) private var h264Only = false
     @State private var text = ""
     @FocusState private var isFocused: Bool
 
@@ -24,6 +26,9 @@ struct ComposerBar: View {
         GlassEffectContainer(spacing: Self.spacing) {
             HStack(spacing: Self.spacing) {
                 field
+                QualityMenu(resolution: $resolution, h264Only: $h264Only)
+                    // Audio has no resolution.
+                    .disabled(audioOnly)
                 GlassToggle(title: "Audio Only", systemImage: "music.note", isOn: $audioOnly)
                 GlassToggle(title: "Subtitles in the Video’s Language", systemImage: "captions.bubble",
                             onSystemImage: "captions.bubble.fill", isOn: $subtitles)
@@ -125,7 +130,8 @@ struct ComposerBar: View {
         guard let link else { return }
         withAnimation(.snappy) {
             _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
-                            includesSubtitles: subtitles && !audioOnly)
+                            includesSubtitles: subtitles && !audioOnly,
+                            maxHeight: resolution.effective.maxHeight, allowsAV1: !h264Only)
         }
         text = ""
         #if os(iOS)
@@ -138,6 +144,8 @@ struct ComposerBar: View {
 nonisolated enum DownloadOptions {
     static let audioOnlyKey = "audioOnly"
     static let subtitlesKey = "subtitles"
+    static let resolutionKey = "resolution"
+    static let h264OnlyKey = "h264Only"
 }
 
 /// An option of the composer, on or off: a disc of glass, with its symbol in the accent color
