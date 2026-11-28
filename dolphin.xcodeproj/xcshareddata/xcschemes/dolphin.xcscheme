@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "D0F1A0000000000000000007"
-               BuildableName = "dolphin.app"
+               BuildableName = "Dolphin.app"
                BlueprintName = "dolphin"
                ReferencedContainer = "container:dolphin.xcodeproj">
             </BuildableReference>
@@ -45,7 +45,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "D0F1A0000000000000000007"
-            BuildableName = "dolphin.app"
+            BuildableName = "Dolphin.app"
             BlueprintName = "dolphin"
             ReferencedContainer = "container:dolphin.xcodeproj">
          </BuildableReference>
@@ -62,7 +62,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "D0F1A0000000000000000007"
-            BuildableName = "dolphin.app"
+            BuildableName = "Dolphin.app"
             BlueprintName = "dolphin"
             ReferencedContainer = "container:dolphin.xcodeproj">
          </BuildableReference>

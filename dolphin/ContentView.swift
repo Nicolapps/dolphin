@@ -1,204 +1,251 @@
+import Foundation
 import QuickLook
 import SwiftUI
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
+import UniformTypeIdentifiers
 
+/// The app's one screen: the composer, to start downloads, over the library of downloads, in
+/// progress and finished. Links dropped anywhere on it download too.
 struct ContentView: View {
     @Environment(DownloadManager.self) private var manager
-
-    @State private var url = ""
-    @State private var kind = Download.Kind.video
-    @State private var quality = Quality.best
+    @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openURL) private var openURL
+    #endif
+    @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
+    @AppStorage(DownloadOptions.subtitlesKey) private var subtitles = false
     @State private var previewURL: URL?
-
-    enum Quality: Int, CaseIterable, Identifiable {
-        case best = 0
-        case p1080 = 1080
-        case p720 = 720
-        case p480 = 480
-        var id: Self { self }
-        var label: String { self == .best ? "Best" : "\(rawValue)p" }
-        var maxHeight: Int? { self == .best ? nil : rawValue }
-    }
-
-    private var canDownload: Bool {
-        URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme?.hasPrefix("http") == true
-    }
+    @State private var detailsDownload: Download?
+    @State private var isDropTargeted = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Video URL", text: $url, prompt: Text("https://…"))
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .onSubmit(startDownload)
-                    Picker("Download", selection: $kind) {
-                        Text("Video").tag(Download.Kind.video)
-                        Text("Audio only").tag(Download.Kind.audio)
-                    }
-                    .pickerStyle(.segmented)
-                    if kind == .video {
-                        Picker("Quality", selection: $quality) {
-                            ForEach(Quality.allCases) { Text($0.label).tag($0) }
-                        }
-                    }
-                    Button("Download", systemImage: "arrow.down.circle.fill", action: startDownload)
-                        .disabled(!canDownload)
-                } footer: {
-                    EngineStatusView(engine: manager.engine)
+            library
+                // The window's title, in the Window menu and Mission Control. The Mac's toolbar
+                // shows the composer in its place, as Safari's shows the address field.
+                .navigationTitle("Dolphin")
+                #if os(macOS)
+                .toolbar(removing: .title)
+                #else
+                // A large title and a bar under it don't mix: the bar's edge effect blurs the
+                // title. With the composer at the top (iPad), the title stays in the toolbar.
+                .navigationBarTitleDisplayMode(composerEdge == .top ? .inline : .large)
+                #endif
+                .toolbar { toolbar }
+                #if os(iOS)
+                .safeAreaBar(edge: composerEdge) {
+                    ComposerBar()
+                        .frame(maxWidth: 720)
+                        .padding(.horizontal, Design.contentPadding)
+                        .padding(.vertical, 10)
                 }
-
-                if !manager.downloads.isEmpty {
-                    Section {
-                        ForEach(manager.downloads) { download in
-                            DownloadRow(download: download, preview: { previewURL = $0 })
-                        }
-                    } header: {
-                        HStack {
-                            Text("Downloads")
-                            Spacer()
-                            if manager.downloads.contains(where: { !$0.state.isActive }) {
-                                Button("Clear") { manager.clearInactive() }
-                                    .font(.caption)
-                            }
-                        }
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Dolphin")
-            .quickLookPreview($previewURL)
+                #endif
         }
-    }
-
-    private func startDownload() {
-        guard canDownload else { return }
-        manager.add(url: url, kind: kind, maxHeight: kind == .video ? quality.maxHeight : nil)
-        url = ""
-    }
-}
-
-private struct EngineStatusView: View {
-    let engine: DownloadManager.EngineState
-
-    var body: some View {
-        switch engine {
-        case .starting:
-            Label("Starting yt-dlp…", systemImage: "hourglass")
-        case .ready(let version):
-            Label("yt-dlp \(version)", systemImage: "checkmark.circle")
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.red)
-        }
-    }
-}
-
-private struct DownloadRow: View {
-    @Environment(DownloadManager.self) private var manager
-    let download: Download
-    let preview: (URL) -> Void
-
-    @State private var showsLog = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Image(systemName: download.kind == .audio ? "music.note" : "film")
-                    .foregroundStyle(.secondary)
-                Text(download.title ?? download.url)
-                    .lineLimit(2)
-                    .font(.headline)
-                Spacer()
-                actions
-            }
-
-            switch download.state {
-            case .queued, .running, .merging:
-                if let progress = download.progress {
-                    ProgressView(value: progress)
-                } else if download.state != .queued {
-                    ProgressView().progressViewStyle(.linear)
-                }
-                Text(download.status)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            case .finished(let file):
-                Text(file.lastPathComponent)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            case .failed(let message):
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            case .cancelled:
-                Text("Cancelled")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if !download.log.isEmpty, !download.state.isActive {
-                DisclosureGroup("Log", isExpanded: $showsLog) {
-                    ScrollView(.horizontal) {
-                        Text(download.log.joined(separator: "\n"))
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-                .font(.caption)
+        // Over everything, the composer included: dropping a link on the link field is the first
+        // thing to try.
+        .onDrop(of: LinkDropDelegate.types, delegate: LinkDropDelegate(isTargeted: $isDropTargeted) { link in
+            download(link)
+        })
+        .overlay {
+            if isDropTargeted {
+                DropTargetOverlay()
+                    .transition(.opacity)
             }
         }
-        .padding(.vertical, 4)
-        .contextMenu {
-            Button("Copy URL", systemImage: "doc.on.doc") { copyToPasteboard(download.url) }
-            Button("Remove", systemImage: "trash", role: .destructive) { manager.remove(download) }
+        .animation(.smooth(duration: 0.2), value: isDropTargeted)
+        .quickLookPreview($previewURL, in: manager.downloads.compactMap { $0.file })
+        .sheet(item: $detailsDownload) { download in
+            DownloadDetailsView(download: download)
         }
-    }
-
-    @ViewBuilder
-    private var actions: some View {
-        switch download.state {
-        case .queued, .running, .merging:
-            Button("Cancel", systemImage: "xmark.circle.fill") { manager.cancel(download) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-        case .finished(let file):
-            Button("Preview", systemImage: "play.circle.fill") { preview(file) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-            ShareLink(item: file) { Image(systemName: "square.and.arrow.up") }
-                .buttonStyle(.borderless)
-            #if os(macOS)
-            Button("Show in Finder", systemImage: "folder") {
-                NSWorkspace.shared.activateFileViewerSelecting([file])
+        .onChange(of: scenePhase) { _, phase in
+            // Files can be moved or deleted while the app is in the background.
+            if phase == .active {
+                manager.removeMissingFiles()
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            #endif
-        case .failed, .cancelled:
-            Button("Remove", systemImage: "xmark.circle") { manager.remove(download) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
         }
-    }
-
-    private func copyToPasteboard(_ string: String) {
+        .sensoryFeedback(.success, trigger: manager.finishedCount)
+        .sensoryFeedback(.error, trigger: manager.failedCount)
         #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
-        #else
-        UIPasteboard.general.string = string
+        .frame(minWidth: 520, minHeight: 420)
         #endif
+    }
+
+    // MARK: - Library
+
+    private var library: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let failure = manager.engine.failureMessage {
+                    EngineFailureBanner(message: failure)
+                }
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Design.gridRowSpacing) {
+                    ForEach(manager.downloads) { download in
+                        DownloadCard(download: download) { file in
+                            previewURL = file
+                        } showDetails: {
+                            detailsDownload = download
+                        }
+                        .transition(.scale(scale: 0.92).combined(with: .opacity))
+                    }
+                }
+            }
+            .padding(.horizontal, Design.contentPadding)
+            .padding(.vertical, 16)
+            .animation(.snappy, value: manager.downloads.map { $0.id })
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .overlay {
+            if manager.downloads.isEmpty {
+                EmptyLibraryView()
+            }
+        }
+    }
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: cardMinimumWidth, maximum: 360), spacing: Design.gridSpacing, alignment: .top)]
+    }
+
+    private var cardMinimumWidth: CGFloat {
+        #if os(macOS)
+        210
+        #else
+        horizontalSizeClass == .compact ? 150 : 210
+        #endif
+    }
+
+    #if os(iOS)
+    private var composerEdge: VerticalEdge {
+        horizontalSizeClass == .compact ? .bottom : .top
+    }
+    #endif
+
+    /// Downloads a link dropped onto the window, with the composer's options.
+    private func download(_ link: URL) {
+        withAnimation(.snappy) {
+            _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
+                            includesSubtitles: subtitles && !audioOnly)
+        }
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        #if os(macOS)
+        ToolbarItem(placement: .principal) {
+            ComposerBar()
+                .frame(minWidth: 300, idealWidth: 640, maxWidth: 760)
+        }
+        // The composer has glass of its own.
+        .sharedBackgroundVisibility(.hidden)
+        #endif
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                Section {
+                    #if os(macOS)
+                    Button("Show in Finder", systemImage: "folder") {
+                        Platform.open(manager.outputDirectory)
+                    }
+                    #else
+                    if let filesURL = Platform.filesAppURL(for: manager.outputDirectory) {
+                        Button("Show in Files", systemImage: "folder") {
+                            openURL(filesURL)
+                        }
+                    }
+                    #endif
+                    Button("Clear List", systemImage: "xmark.circle") {
+                        withAnimation(.snappy) {
+                            manager.clearInactive()
+                        }
+                    }
+                    .disabled(manager.downloads.allSatisfy { $0.state.isActive })
+                }
+
+                Section {
+                    Text(engineDescription)
+                }
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .menuIndicator(.hidden)
+        }
+    }
+
+    private var engineDescription: String {
+        switch manager.engine {
+        case .starting: "Starting yt-dlp…"
+        case .ready(let version): "yt-dlp \(version)"
+        case .failed: "yt-dlp couldn’t start"
+        }
+    }
+}
+
+/// Takes links dropped onto the window, from a browser's address bar or a page, and downloads
+/// them.
+///
+/// It reads them as loosely as it can, as apps put links on the drag pasteboard in different
+/// forms: a URL, its bytes, or text with a link in it. It only turns away drags of video or audio
+/// files: a finished download dragged out of the library, on its way to another app, mustn't light
+/// up the window as a place to drop it.
+private struct LinkDropDelegate: DropDelegate {
+    static let types: [UTType] = [.url, .plainText]
+
+    @Binding var isTargeted: Bool
+    let download: @MainActor (URL) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: Self.types) && !info.hasItemsConforming(to: [.audiovisualContent])
+    }
+
+    func dropEntered(info: DropInfo) {
+        isTargeted = validateDrop(info: info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: validateDrop(info: info) ? .copy : .forbidden)
+    }
+
+    func dropExited(info: DropInfo) {
+        isTargeted = false
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        guard validateDrop(info: info) else { return false }
+        let handler = download
+        for provider in info.itemProviders(for: Self.types) {
+            Task {
+                if let link = await Self.link(in: provider) {
+                    handler(link)
+                }
+            }
+        }
+        return true
+    }
+
+    /// The web link in a dropped item, from its URL or else from its text.
+    private static func link(in provider: NSItemProvider) async -> URL? {
+        for type in types where provider.hasItemConformingToTypeIdentifier(type.identifier) {
+            if let text = await text(in: provider, as: type), let link = URL.webLink(in: text) {
+                return link
+            }
+        }
+        return nil
+    }
+
+    /// Loads an item as text, whichever form it comes in: a URL, its bytes, or text. Not on the
+    /// main actor: the item provider calls back on a queue of its own.
+    nonisolated private static func text(in provider: NSItemProvider, as type: UTType) async -> String? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
+                var text = item as? String
+                if let url = item as? URL {
+                    text = url.absoluteString
+                } else if let data = item as? Data {
+                    text = String(data: data, encoding: .utf8)
+                }
+                continuation.resume(returning: text)
+            }
+        }
     }
 }
