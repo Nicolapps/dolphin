@@ -1,20 +1,18 @@
 import Foundation
 import SwiftUI
 
-/// What the library shows when there's nothing in it, or nothing that the filter lets through.
+/// What the library shows when there's nothing in it.
 struct EmptyLibraryView: View {
-    let filter: LibraryFilter
-
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: symbol)
+            Image(systemName: "water.waves")
                 .font(.system(size: 36, weight: .medium))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.tint)
                 .frame(width: 84, height: 84)
                 .glassEffect(in: .circle)
             VStack(spacing: 6) {
-                Text(title)
+                Text("No Downloads Yet")
                     .font(.title2.weight(.semibold))
                 Text(message)
                     .foregroundStyle(.secondary)
@@ -25,39 +23,16 @@ struct EmptyLibraryView: View {
         .padding(32)
     }
 
-    private var symbol: String {
-        switch filter {
-        case .all: "water.waves"
-        case .videos: "film"
-        case .audio: "music.note"
-        }
-    }
-
-    private var title: LocalizedStringKey {
-        switch filter {
-        case .all: "No Downloads Yet"
-        case .videos: "No Videos"
-        case .audio: "No Audio"
-        }
-    }
-
     private var message: LocalizedStringKey {
-        switch filter {
-        case .all:
-            #if os(macOS)
-            return "Paste a link to a video from YouTube, Vimeo, X or over a thousand other sites, or drop one onto this window."
-            #else
-            return "Paste a link to a video from YouTube, Vimeo, X or over a thousand other sites."
-            #endif
-        case .videos:
-            return "The videos you download show up here."
-        case .audio:
-            return "Choose Audio Only before downloading to save just the sound."
-        }
+        #if os(macOS)
+        "Paste a link to a video from YouTube, Vimeo, X or over a thousand other sites, or drop one onto this window."
+        #else
+        "Paste a link to a video from YouTube, Vimeo, X or over a thousand other sites."
+        #endif
     }
 }
 
-/// Shown over the library while a link is dragged over it.
+/// Shown over the window while a link is dragged over it.
 struct DropTargetOverlay: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 24, style: .continuous)

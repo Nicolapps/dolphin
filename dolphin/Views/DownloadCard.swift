@@ -47,7 +47,7 @@ struct DownloadCard: View {
         ThumbnailView(download: download)
             .overlay { stateOverlay }
             .overlay(alignment: .bottomTrailing) { durationBadge }
-            .overlay(alignment: .bottomLeading) { audioBadge }
+            .overlay(alignment: .bottomLeading) { subtitlesBadge }
             .clipShape(.rect(cornerRadius: Design.thumbnailCornerRadius, style: .continuous))
             .overlay {
                 // A hairline, so that a light thumbnail doesn't bleed into a light window.
@@ -139,17 +139,30 @@ struct DownloadCard: View {
         }
     }
 
+    /// CC, as on a video player, when subtitles were downloaded with the video.
     @ViewBuilder
-    private var audioBadge: some View {
-        if download.kind == .audio {
-            Image(systemName: "music.note")
+    private var subtitlesBadge: some View {
+        if !download.subtitles.isEmpty {
+            Text(verbatim: "CC")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(.black.opacity(0.55), in: .circle)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(.black.opacity(0.55), in: .rect(cornerRadius: 4, style: .continuous))
                 .padding(8)
-                .accessibilityLabel("Audio")
+                .accessibilityLabel(Text(subtitlesDescription))
         }
+    }
+
+    /// "Subtitles in English and French"
+    private var subtitlesDescription: String {
+        let languages = download.subtitles.compactMap { file -> String? in
+            // "Title.fr.srt"
+            let code = file.deletingPathExtension().pathExtension
+            return Locale.current.localizedString(forLanguageCode: code)
+        }
+        guard !languages.isEmpty else { return String(localized: "Subtitles") }
+        return String(localized: "Subtitles in \(languages.formatted(.list(type: .and)))")
     }
 
     // MARK: - Title and details

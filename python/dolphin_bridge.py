@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import html
 import json
 import os
 import re
@@ -110,25 +111,17 @@ def _describe_error(error: Exception) -> str:
     return re.sub(r'^ERROR: ', '', message).strip() or type(error).__name__
 
 
-# Format selection. `[protocol^=http]` keeps to plain HTTPS downloads: without ffmpeg, HLS and
-# DASH-manifest downloads are saved as raw segment dumps that AVFoundation may not open.
-def _video_format(max_height: int | None) -> str:
-    height = f'[height<={max_height}]' if max_height else ''
-    video = f'bv{height}[vcodec^=avc1][ext=mp4][protocol^=http]'
-    audio = 'ba[acodec^=mp4a][ext=m4a][protocol^=http]'
-    combined = f'b{height}[vcodec^=avc1][acodec^=mp4a][ext=mp4][protocol^=http]'
-    return '/'.join([
-        f'{video}+{audio}',
-        combined,
-        # Anything else in an MP4 container, then anything at all.
-        f'b{height}[ext=mp4][protocol^=http]',
-        f'bv{height}[ext=mp4][protocol^=http]+ba[ext=m4a][protocol^=http]',
-        f'b{height}',
-        'b',
-    ])
-
-
-_AUDIO_FORMAT = 'ba[acodec^=mp4a][ext=m4a][protocol^=http]/ba[ext=m4a]/ba[ext=mp4]/ba/b'
+# Format selection: the best video. `[protocol^=http]` keeps to plain HTTPS downloads: without
+# ffmpeg, HLS and DASH-manifest downloads are saved as raw segment dumps that AVFoundation may not
+# open.
+_VIDEO_FORMAT = '/'.join([
+    'bv[vcodec^=avc1][ext=mp4][protocol^=http]+ba[acodec^=mp4a][ext=m4a][protocol^=http]',
+    'b[vcodec^=avc1][acodec^=mp4a][ext=mp4][protocol^=http]',
+    # Anything else in an MP4 container, then anything at all.
+    'b[ext=mp4][protocol^=http]',
+    'bv[ext=mp4][protocol^=http]+ba[ext=m4a][protocol^=http]',
+    'b',
+])
 
 
 class _Logger:
@@ -158,7 +151,6 @@ def _download(job):
     output_dir = job['output_dir']
     os.makedirs(output_dir, exist_ok=True)
 
-    audio_only = job.get('kind') == 'audio'
     # The streams being downloaded (video and audio, or just one) and their sizes in bytes, where
     # known, to report progress across all of them.
     stream = {'index': 0, 'sizes': [None], 'last_emit': 0.0}
@@ -185,7 +177,7 @@ def _download(job):
         emit(job_id, 'progress', **_overall_progress(sizes, index, downloaded, total, status))
 
     options = {
-        'format': _AUDIO_FORMAT if audio_only else _video_format(job.get('max_height')),
+        'format': _VIDEO_FORMAT,
         'noplaylist': True,
         'logger': _Logger(job_id),
         'progress_hooks': [progress_hook],
@@ -215,7 +207,7 @@ def _download(job):
              uploader=info.get('uploader') or info.get('channel') or info.get('creator'),
              duration=info.get('duration'),
              thumbnails=_thumbnail_urls(info),
-             height=None if audio_only or not heights else max(heights),
+             height=max(heights) if heights else None,
              size=sum(stream['sizes']) if all(stream['sizes']) else None)
         base_name = _safe_file_name(info.get('id') or 'video')
         files = []
@@ -241,6 +233,8 @@ def _download(job):
                 'acodec': selected.get('acodec'),
             })
 
+        subtitles = _download_subtitles(ydl, job_id, info, job.get('subtitle_languages') or [], output_dir, base_name)
+
     return {
         'id': info.get('id'),
         'title': info.get('title') or info.get('id') or 'Video',
@@ -248,8 +242,8 @@ def _download(job):
         'duration': info.get('duration'),
         'thumbnail': info.get('thumbnail'),
         'webpage_url': info.get('webpage_url'),
-        'audio_only': audio_only,
         'files': files,
+        'subtitles': subtitles,
     }
 
 
@@ -296,6 +290,157 @@ def _thumbnail_urls(info, limit=4):
         if len(urls) >= limit:
             break
     return urls
+
+
+# Subtitle formats the app turns into SubRip, best first. YouTube's JSON has its automatic captions
+# one line at a time, where its WebVTT repeats each line as the next one rolls in.
+_SUBTITLE_FORMATS = ('json3', 'srt', 'vtt')
+
+
+def _download_subtitles(ydl, job_id, info, languages, output_dir, base_name):
+    """Downloads subtitles in each of the languages, as SubRip files that most players and video
+    editors read. The video's own subtitles come first; automatic ones (YouTube's speech
+    recognition, or its translations) otherwise. Subtitles that fail or don't exist aren't errors:
+    the video is what matters."""
+    chosen = _choose_subtitles(info, languages)
+    if not chosen:
+        return []
+    emit(job_id, 'status', message='Downloading subtitles')
+    results = []
+    for language, subtitle, automatic in chosen:
+        if job_id in _cancelled:
+            raise JobCancelled()
+        try:
+            cues = _subtitle_cues(subtitle['ext'], _fetch_subtitle(ydl, subtitle))
+        except Exception as e:
+            emit(job_id, 'log', level='warning', message=f'Subtitles in {language} failed: {_describe_error(e)}')
+            continue
+        if not cues:
+            continue
+        path = os.path.join(output_dir, f'{base_name}.{_safe_file_name(language)}.srt')
+        with open(path, 'w', encoding='utf-8') as file:
+            file.write(_subrip(cues))
+        results.append({'path': path, 'language': language, 'automatic': automatic})
+    return results
+
+
+def _choose_subtitles(info, languages):
+    """For each language, the best subtitles there are: (language, subtitle, automatic) tuples."""
+    own = info.get('subtitles') or {}
+    automatic = info.get('automatic_captions') or {}
+    chosen = []
+    for language in languages:
+        subtitle = _best_subtitle(own, _subtitle_keys(own, language))
+        if subtitle:
+            chosen.append((language, subtitle, False))
+            continue
+        # yt-dlp names YouTube's automatic captions in the video's own language "<language>-orig";
+        # "<language>" alone may be a translation.
+        subtitle = _best_subtitle(automatic, [f'{language}-orig', *_subtitle_keys(automatic, language)])
+        if subtitle:
+            chosen.append((language, subtitle, True))
+    return chosen
+
+
+def _subtitle_keys(subtitles, language):
+    """The keys of the subtitles in a language: "en" first, then "en-US", "en-GB"…"""
+    keys = [key for key in subtitles
+            if key == language or (key.startswith(f'{language}-') and not key.endswith('-orig'))]
+    return sorted(keys, key=lambda key: key != language)
+
+
+def _best_subtitle(subtitles, keys):
+    for key in keys:
+        for ext in _SUBTITLE_FORMATS:
+            for subtitle in subtitles.get(key) or []:
+                if subtitle.get('ext') == ext and (subtitle.get('url') or subtitle.get('data')):
+                    return subtitle
+    return None
+
+
+def _fetch_subtitle(ydl, subtitle):
+    if subtitle.get('data'):
+        return subtitle['data']
+    from yt_dlp.networking import Request
+
+    response = ydl.urlopen(Request(subtitle['url'], headers=subtitle.get('http_headers') or {}))
+    try:
+        return response.read().decode('utf-8', 'replace')
+    finally:
+        response.close()
+
+
+def _subtitle_cues(ext, text):
+    """(start, end, text) for each subtitle, times in seconds."""
+    if ext == 'json3':
+        return _json3_cues(text)
+    return _timed_text_cues(text)
+
+
+def _json3_cues(text):
+    """YouTube's JSON timed text: an event per line, with the line's text in segments."""
+    cues = []
+    for event in json.loads(text).get('events') or []:
+        line = ''.join(segment.get('utf8', '') for segment in event.get('segs') or []).strip()
+        start, duration = event.get('tStartMs'), event.get('dDurationMs')
+        if line and start is not None and duration:
+            cues.append((start / 1000, (start + duration) / 1000, line))
+    # Automatic captions show a line until the one after next: one line at a time is easier to
+    # read, and players stack overlapping subtitles in different orders.
+    for index in range(len(cues) - 1):
+        start, end, line = cues[index]
+        next_start = cues[index + 1][0]
+        if start < next_start < end:
+            cues[index] = (start, next_start, line)
+    return cues
+
+
+_TIMESTAMP = re.compile(r'(?:(\d+):)?(\d+):(\d+)[.,](\d+)')
+
+
+def _timed_text_cues(text):
+    """SubRip or WebVTT: blocks separated by blank lines, each with a "start --> end" line, then
+    the text."""
+    cues = []
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    for block in re.split(r'\n[ \t]*\n', text):
+        lines = block.split('\n')
+        for index, line in enumerate(lines):
+            if '-->' not in line:
+                continue
+            start_text, end_text = line.split('-->', 1)
+            start, end = _seconds(start_text), _seconds(end_text)
+            body = _cue_text('\n'.join(lines[index + 1:]))
+            if start is not None and end is not None and end > start and body:
+                cues.append((start, end, body))
+            break
+    return cues
+
+
+def _seconds(timestamp):
+    match = _TIMESTAMP.search(timestamp)
+    if not match:
+        return None
+    hours, minutes, seconds, fraction = match.groups()
+    return int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds) + int(fraction) / 10 ** len(fraction)
+
+
+def _cue_text(text):
+    # Tags: WebVTT's voices, classes and word timings, SubRip's styles.
+    text = html.unescape(re.sub(r'<[^>]*>', '', text))
+    return '\n'.join(line.strip() for line in text.split('\n') if line.strip())
+
+
+def _subrip(cues):
+    def timestamp(seconds):
+        milliseconds = round(seconds * 1000)
+        hours, milliseconds = divmod(milliseconds, 3_600_000)
+        minutes, milliseconds = divmod(milliseconds, 60_000)
+        seconds, milliseconds = divmod(milliseconds, 1000)
+        return f'{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}'
+
+    return '\n'.join(f'{index}\n{timestamp(start)} --> {timestamp(end)}\n{text}\n'
+                     for index, (start, end, text) in enumerate(cues, 1))
 
 
 def _stream_kind(selected):

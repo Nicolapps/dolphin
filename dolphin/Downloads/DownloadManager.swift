@@ -63,8 +63,8 @@ final class DownloadManager {
     // MARK: - Downloads
 
     @discardableResult
-    func add(url: String, kind: Download.Kind, maxHeight: Int?) -> Download {
-        let download = Download(url: url.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, maxHeight: maxHeight)
+    func add(url: String) -> Download {
+        let download = Download(url: url.trimmingCharacters(in: .whitespacesAndNewlines))
         downloads.insert(download, at: 0)
         start(download)
         updateDockBadge()
@@ -75,7 +75,7 @@ final class DownloadManager {
     func retry(_ download: Download) {
         guard !download.state.isActive, download.file == nil,
               let index = downloads.firstIndex(where: { $0.id == download.id }) else { return }
-        let retried = Download(url: download.url, kind: download.kind, maxHeight: download.maxHeight)
+        let retried = Download(url: download.url)
         retried.title = download.title
         retried.uploader = download.uploader
         retried.duration = download.duration
@@ -121,12 +121,19 @@ final class DownloadManager {
     /// files have no Trash, and removes the download from the list.
     func deleteFile(of download: Download) throws {
         guard let file = download.file else { return }
+        try delete(file)
+        for subtitles in download.subtitles {
+            try? delete(subtitles)
+        }
+        remove(download)
+    }
+
+    private func delete(_ file: URL) throws {
         #if os(macOS)
         try fileManager.trashItem(at: file, resultingItemURL: nil)
         #else
         try fileManager.removeItem(at: file)
         #endif
-        remove(download)
     }
 
     /// Removes finished downloads whose file was moved or deleted outside the app.
@@ -151,24 +158,32 @@ final class DownloadManager {
         let cached = thumbnailFile(for: download.id)
         if let image = await Thumbnails.load(from: cached) {
             download.thumbnail = image
-        } else if download.kind == .video, let frame = await Thumbnails.frame(of: file) {
+        } else if let frame = await Thumbnails.frame(of: file) {
             download.thumbnail = frame
             await Thumbnails.save(frame, to: cached)
         }
     }
 
     private func start(_ download: Download) {
-        var job: [String: Any] = [
+        runtime.run(job: [
             "id": download.id,
             "action": "download",
             "url": download.url,
-            "kind": download.kind.rawValue,
             "output_dir": workDirectory(forJob: download.id).path,
-        ]
-        if let maxHeight = download.maxHeight {
-            job["max_height"] = maxHeight
+            "subtitle_languages": Self.subtitleLanguages,
+        ])
+    }
+
+    /// The languages to download subtitles in: the first two that the user prefers ("fr", "en").
+    private static var subtitleLanguages: [String] {
+        var codes: [String] = []
+        for identifier in Locale.preferredLanguages {
+            guard let code = Locale.Language(identifier: identifier).languageCode?.identifier,
+                  !codes.contains(code) else { continue }
+            codes.append(code)
+            if codes.count == 2 { break }
         }
-        runtime.run(job: job)
+        return codes.isEmpty ? ["en"] : codes
     }
 
     /// Drops what the app keeps about a download besides its file: its thumbnail.
@@ -184,6 +199,11 @@ final class DownloadManager {
             let path: String
             let kind: String
             let ext: String?
+        }
+
+        struct Subtitles: Decodable {
+            let path: String
+            let language: String
         }
 
         let job: String?
@@ -207,6 +227,7 @@ final class DownloadManager {
         let eta: Double?
         // done
         let files: [File]?
+        let subtitles: [Subtitles]?
     }
 
     private func handle(_ data: Data) {
@@ -264,8 +285,9 @@ final class DownloadManager {
             download.timeRemaining = nil
             download.status = (event.files?.count ?? 0) > 1 ? "Combining video and audio" : "Saving"
             let files = (event.files ?? []).map { (url: URL(filePath: $0.path), kind: $0.kind) }
+            let subtitles = (event.subtitles ?? []).map { (url: URL(filePath: $0.path), language: $0.language) }
             let title = download.title ?? "Video"
-            Task { await finalize(download, files: files, title: title) }
+            Task { await finalize(download, files: files, subtitles: subtitles, title: title) }
         case "error":
             if let details = event.details { download.log.append(details) }
             finish(download, state: .failed(event.message ?? "Unknown error"))
@@ -276,7 +298,9 @@ final class DownloadManager {
         }
     }
 
-    private func finalize(_ download: Download, files: [(url: URL, kind: String)], title: String) async {
+    private func finalize(
+        _ download: Download, files: [(url: URL, kind: String)], subtitles: [(url: URL, language: String)], title: String
+    ) async {
         do {
             let output: URL
             if let video = files.first(where: { $0.kind == "video" }), let audio = files.first(where: { $0.kind == "audio" }) {
@@ -289,6 +313,7 @@ final class DownloadManager {
             } else {
                 throw CocoaError(.fileNoSuchFile)
             }
+            download.subtitles = moveSubtitles(subtitles, nextTo: output)
             download.totalBytes = fileSize(of: output) ?? download.totalBytes
             download.finishedAt = .now
             // Its thumbnail is settled below, rather than loaded from the cache by its card.
@@ -358,6 +383,25 @@ final class DownloadManager {
         return candidate
     }
 
+    /// Moves the subtitles next to the video, named after it: "Title.mp4" gets "Title.fr.srt",
+    /// which players such as IINA and VLC load with the video.
+    private func moveSubtitles(_ subtitles: [(url: URL, language: String)], nextTo video: URL) -> [URL] {
+        let name = video.deletingPathExtension().lastPathComponent
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+        return subtitles.compactMap { subtitle -> URL? in
+            let language = String(subtitle.language.unicodeScalars.filter { allowed.contains($0) })
+            let destination = video.deletingLastPathComponent().appending(path: "\(name).\(language).srt")
+            // The video's name is new, so a file with this name is a leftover.
+            try? fileManager.removeItem(at: destination)
+            do {
+                try fileManager.moveItem(at: subtitle.url, to: destination)
+                return destination
+            } catch {
+                return nil
+            }
+        }
+    }
+
     // MARK: - Thumbnails
 
     /// Fetches the site's thumbnail as soon as yt-dlp has found it, so that it shows while the
@@ -381,7 +425,7 @@ final class DownloadManager {
         if let task = thumbnailTasks.removeValue(forKey: download.id) {
             await task.value
         }
-        if download.thumbnail == nil, download.kind == .video {
+        if download.thumbnail == nil {
             download.thumbnail = await Thumbnails.frame(of: file)
         }
         // Unless it was removed from the list in the meantime.
@@ -414,14 +458,14 @@ final class DownloadManager {
         downloads = records.compactMap { record in
             let file = outputDirectory.appending(path: record.fileName)
             guard fileManager.fileExists(atPath: file.path) else { return nil }
-            let download = Download(id: record.id, url: record.url, kind: record.kind, maxHeight: record.maxHeight,
-                                    createdAt: record.createdAt)
+            let download = Download(id: record.id, url: record.url, createdAt: record.createdAt)
             download.title = record.title
             download.uploader = record.uploader
             download.duration = record.duration
             download.height = record.height
             download.totalBytes = record.fileSize
             download.finishedAt = record.finishedAt
+            download.subtitles = (record.subtitleFiles ?? []).map { outputDirectory.appending(path: $0) }
             download.state = .finished(file)
             download.status = "Done"
             return download
@@ -436,9 +480,9 @@ final class DownloadManager {
         let records = downloads.compactMap { download -> LibraryRecord? in
             guard let file = download.file else { return nil }
             return LibraryRecord(
-                id: download.id, url: download.url, kind: download.kind, maxHeight: download.maxHeight,
-                title: download.title, uploader: download.uploader, duration: download.duration,
-                height: download.height, fileName: file.lastPathComponent, fileSize: download.totalBytes,
+                id: download.id, url: download.url, title: download.title, uploader: download.uploader,
+                duration: download.duration, height: download.height, fileName: file.lastPathComponent,
+                subtitleFiles: download.subtitles.map(\.lastPathComponent), fileSize: download.totalBytes,
                 createdAt: download.createdAt, finishedAt: download.finishedAt
             )
         }
@@ -463,8 +507,6 @@ final class DownloadManager {
 nonisolated struct LibraryRecord: Codable {
     var id: String
     var url: String
-    var kind: Download.Kind
-    var maxHeight: Int?
     var title: String?
     var uploader: String?
     var duration: Double?
@@ -472,6 +514,9 @@ nonisolated struct LibraryRecord: Codable {
     /// The name of the file in the output directory. Not its path: the app's container, where the
     /// files are on iOS, moves when the app is reinstalled.
     var fileName: String
+    /// The names of the SubRip files next to it. Optional, as libraries saved by earlier versions
+    /// don't have them.
+    var subtitleFiles: [String]?
     var fileSize: Int64?
     var createdAt: Date
     var finishedAt: Date?

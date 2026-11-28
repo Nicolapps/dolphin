@@ -12,8 +12,6 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) private var openURL
     #endif
-    @AppStorage(DownloadFormat.storageKey) private var format = DownloadFormat.best
-    @State private var filter = LibraryFilter.all
     @State private var previewURL: URL?
     @State private var detailsDownload: Download?
     @State private var isDropTargeted = false
@@ -37,6 +35,18 @@ struct ContentView: View {
                         .padding(.vertical, 10)
                 }
         }
+        // Over everything, the composer included: dropping a link on the link field is the first
+        // thing to try.
+        .onDrop(of: LinkDropDelegate.types, delegate: LinkDropDelegate(isTargeted: $isDropTargeted) { link in
+            download(link)
+        })
+        .overlay {
+            if isDropTargeted {
+                DropTargetOverlay()
+                    .transition(.opacity)
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: isDropTargeted)
         .quickLookPreview($previewURL, in: manager.downloads.compactMap { $0.file })
         .sheet(item: $detailsDownload) { download in
             DownloadDetailsView(download: download)
@@ -56,10 +66,6 @@ struct ContentView: View {
 
     // MARK: - Library
 
-    private var visibleDownloads: [Download] {
-        manager.downloads.filter { filter.includes($0) }
-    }
-
     private var library: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -67,7 +73,7 @@ struct ContentView: View {
                     EngineFailureBanner(message: failure)
                 }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: Design.gridRowSpacing) {
-                    ForEach(visibleDownloads) { download in
+                    ForEach(manager.downloads) { download in
                         DownloadCard(download: download) { file in
                             previewURL = file
                         } showDetails: {
@@ -79,24 +85,14 @@ struct ContentView: View {
             }
             .padding(.horizontal, Design.contentPadding)
             .padding(.vertical, 16)
-            .animation(.snappy, value: visibleDownloads.map { $0.id })
+            .animation(.snappy, value: manager.downloads.map { $0.id })
         }
         .scrollDismissesKeyboard(.interactively)
         .overlay {
-            if visibleDownloads.isEmpty {
-                EmptyLibraryView(filter: filter)
+            if manager.downloads.isEmpty {
+                EmptyLibraryView()
             }
         }
-        .onDrop(of: [.url], delegate: LinkDropDelegate(isTargeted: $isDropTargeted) { link in
-            download(link)
-        })
-        .overlay {
-            if isDropTargeted {
-                DropTargetOverlay()
-                    .transition(.opacity)
-            }
-        }
-        .animation(.smooth(duration: 0.2), value: isDropTargeted)
     }
 
     private var columns: [GridItem] {
@@ -119,10 +115,9 @@ struct ContentView: View {
         #endif
     }
 
-    /// Downloads a link dropped onto the library, in the format chosen in the composer.
     private func download(_ link: URL) {
         withAnimation(.snappy) {
-            _ = manager.add(url: link.absoluteString, kind: format.kind, maxHeight: format.maxHeight)
+            _ = manager.add(url: link.absoluteString)
         }
     }
 
@@ -130,26 +125,14 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        #if os(macOS)
-        ToolbarItem(placement: .primaryAction) {
-            Button("Show in Finder", systemImage: "folder") {
-                Platform.open(manager.outputDirectory)
-            }
-            .help("Show the Downloads folder in Finder")
-        }
-        #endif
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Picker("Show", selection: $filter) {
-                    ForEach(LibraryFilter.allCases) { option in
-                        Label(option.title, systemImage: option.systemImage)
-                            .tag(option)
-                    }
-                }
-                .pickerStyle(.inline)
-
                 Section {
-                    #if os(iOS)
+                    #if os(macOS)
+                    Button("Show in Finder", systemImage: "folder") {
+                        Platform.open(manager.outputDirectory)
+                    }
+                    #else
                     if let filesURL = Platform.filesAppURL(for: manager.outputDirectory) {
                         Button("Show in Files", systemImage: "folder") {
                             openURL(filesURL)
@@ -194,15 +177,21 @@ struct ContentView: View {
     #endif
 }
 
-/// Takes links dragged onto the library, from a browser for one, and downloads them. Files aren't
-/// links to download: a finished download dragged out of the library, on its way to another app,
-/// mustn't light up the library as a place to drop it.
+/// Takes links dropped onto the window, from a browser's address bar or a page, and downloads
+/// them.
+///
+/// It reads them as loosely as it can, as apps put links on the drag pasteboard in different
+/// forms: a URL, its bytes, or text with a link in it. It only turns away drags of video or audio
+/// files: a finished download dragged out of the library, on its way to another app, mustn't light
+/// up the window as a place to drop it.
 private struct LinkDropDelegate: DropDelegate {
+    static let types: [UTType] = [.url, .plainText]
+
     @Binding var isTargeted: Bool
     let download: @MainActor (URL) -> Void
 
     func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: [.url]) && !info.hasItemsConforming(to: [.fileURL])
+        info.hasItemsConforming(to: Self.types) && !info.hasItemsConforming(to: [.audiovisualContent])
     }
 
     func dropEntered(info: DropInfo) {
@@ -210,7 +199,7 @@ private struct LinkDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .copy)
+        DropProposal(operation: validateDrop(info: info) ? .copy : .forbidden)
     }
 
     func dropExited(info: DropInfo) {
@@ -220,18 +209,40 @@ private struct LinkDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         isTargeted = false
         guard validateDrop(info: info) else { return false }
-        // The item providers call back on a background queue.
         let handler = download
-        for provider in info.itemProviders(for: [.url]) {
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in
-                    if url.isWebLink {
-                        handler(url)
-                    }
+        for provider in info.itemProviders(for: Self.types) {
+            Task {
+                if let link = await Self.link(in: provider) {
+                    handler(link)
                 }
             }
         }
         return true
+    }
+
+    /// The web link in a dropped item, from its URL or else from its text.
+    private static func link(in provider: NSItemProvider) async -> URL? {
+        for type in types where provider.hasItemConformingToTypeIdentifier(type.identifier) {
+            if let text = await text(in: provider, as: type), let link = URL.webLink(in: text) {
+                return link
+            }
+        }
+        return nil
+    }
+
+    /// Loads an item as text, whichever form it comes in: a URL, its bytes, or text. Not on the
+    /// main actor: the item provider calls back on a queue of its own.
+    nonisolated private static func text(in provider: NSItemProvider, as type: UTType) async -> String? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
+                var text = item as? String
+                if let url = item as? URL {
+                    text = url.absoluteString
+                } else if let data = item as? Data {
+                    text = String(data: data, encoding: .utf8)
+                }
+                continuation.resume(returning: text)
+            }
+        }
     }
 }
