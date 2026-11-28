@@ -36,8 +36,15 @@ final class DownloadManager {
     private let fileManager = FileManager.default
     /// Fetches of the site's thumbnail, by download.
     @ObservationIgnored private var thumbnailTasks: [String: Task<Void, Never>] = [:]
+    #if os(iOS)
+    /// Keeps downloads going when the user leaves the app.
+    @ObservationIgnored private let background = BackgroundDownloads()
+    #endif
 
     init() {
+        #if os(iOS)
+        background.manager = self
+        #endif
         runtime.onEvent = { [weak self] data in
             guard let self else { return }
             Task { @MainActor in self.handle(data) }
@@ -70,6 +77,9 @@ final class DownloadManager {
                                 includesSubtitles: includesSubtitles, maxHeight: maxHeight, allowsAV1: allowsAV1)
         downloads.insert(download, at: 0)
         start(download)
+        #if os(iOS)
+        background.begin(download)
+        #endif
         updateDockBadge()
         DownloadNotifications.shared.requestAuthorizationIfNeeded()
         return download
@@ -88,6 +98,9 @@ final class DownloadManager {
         forget(download)
         downloads[index] = retried
         start(retried)
+        #if os(iOS)
+        background.begin(retried)
+        #endif
         updateDockBadge()
     }
 
@@ -103,6 +116,20 @@ final class DownloadManager {
         }
     }
 
+    #if os(iOS)
+    /// Stops downloads right away when the system ends the background task they ran in (see
+    /// `BackgroundDownloads`), and marks them cancelled, so that they can be tried again. yt-dlp
+    /// stops at its next progress update, once the app runs again, and what it reports then is
+    /// ignored. Combining streams that are already downloaded isn't stopped: it takes seconds.
+    func stopForBackgroundExpiration(_ ids: [String]) {
+        for download in downloads where ids.contains(download.id) {
+            guard download.state == .queued || download.state == .running else { continue }
+            runtime.cancel(jobID: download.id)
+            finish(download, state: .cancelled)
+        }
+    }
+    #endif
+
     /// Removes a download from the list. Its file, if it has one, stays where it is.
     func remove(_ download: Download) {
         cancel(download)
@@ -110,6 +137,9 @@ final class DownloadManager {
         forget(download)
         saveLibrary()
         updateDockBadge()
+        #if os(iOS)
+        background.update()
+        #endif
     }
 
     /// Removes all but the downloads in progress from the list. The files stay where they are.
@@ -247,6 +277,17 @@ final class DownloadManager {
             }
             return
         }
+        guard download.state.isActive else {
+            // Stopped without waiting for yt-dlp (see `stopForBackgroundExpiration`): what it
+            // reports since is stale.
+            if ["done", "error", "cancelled"].contains(event.type) {
+                try? fileManager.removeItem(at: workDirectory(forJob: jobID))
+            }
+            return
+        }
+        #if os(iOS)
+        defer { background.update() }
+        #endif
 
         switch event.type {
         case "status":
@@ -349,6 +390,9 @@ final class DownloadManager {
         if case .failed(let message) = state {
             Task { await DownloadNotifications.shared.downloadFailed(download, message: message) }
         }
+        #if os(iOS)
+        background.update()
+        #endif
     }
 
     /// Shows how many downloads are running on the app's icon in the Dock, which is there even
