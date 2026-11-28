@@ -6,6 +6,13 @@ import Observation
 /// library. Finished downloads are kept between launches (see `LibraryRecord`).
 @Observable
 final class Download: Identifiable {
+    nonisolated enum Kind: String, Codable {
+        /// The best video there is, with its audio.
+        case video
+        /// Only the audio, in an M4A file.
+        case audio
+    }
+
     enum State: Equatable {
         case queued
         case running
@@ -24,6 +31,9 @@ final class Download: Identifiable {
 
     let id: String
     let url: String
+    let kind: Kind
+    /// Whether to download subtitles in the video's language with it.
+    let includesSubtitles: Bool
     let createdAt: Date
 
     var title: String?
@@ -55,9 +65,11 @@ final class Download: Identifiable {
     /// Whether the app has tried to load the cached thumbnail of a finished download.
     @ObservationIgnored var hasLoadedThumbnail = false
 
-    init(id: String = UUID().uuidString, url: String, createdAt: Date = .now) {
+    init(id: String = UUID().uuidString, url: String, kind: Kind, includesSubtitles: Bool, createdAt: Date = .now) {
         self.id = id
         self.url = url
+        self.kind = kind
+        self.includesSubtitles = includesSubtitles
         self.createdAt = createdAt
     }
 

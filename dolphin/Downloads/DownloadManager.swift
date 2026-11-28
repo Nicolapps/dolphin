@@ -63,8 +63,9 @@ final class DownloadManager {
     // MARK: - Downloads
 
     @discardableResult
-    func add(url: String) -> Download {
-        let download = Download(url: url.trimmingCharacters(in: .whitespacesAndNewlines))
+    func add(url: String, kind: Download.Kind, includesSubtitles: Bool) -> Download {
+        let download = Download(url: url.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind,
+                                includesSubtitles: includesSubtitles)
         downloads.insert(download, at: 0)
         start(download)
         updateDockBadge()
@@ -75,7 +76,7 @@ final class DownloadManager {
     func retry(_ download: Download) {
         guard !download.state.isActive, download.file == nil,
               let index = downloads.firstIndex(where: { $0.id == download.id }) else { return }
-        let retried = Download(url: download.url)
+        let retried = Download(url: download.url, kind: download.kind, includesSubtitles: download.includesSubtitles)
         retried.title = download.title
         retried.uploader = download.uploader
         retried.duration = download.duration
@@ -158,7 +159,7 @@ final class DownloadManager {
         let cached = thumbnailFile(for: download.id)
         if let image = await Thumbnails.load(from: cached) {
             download.thumbnail = image
-        } else if let frame = await Thumbnails.frame(of: file) {
+        } else if download.kind == .video, let frame = await Thumbnails.frame(of: file) {
             download.thumbnail = frame
             await Thumbnails.save(frame, to: cached)
         }
@@ -170,20 +171,9 @@ final class DownloadManager {
             "action": "download",
             "url": download.url,
             "output_dir": workDirectory(forJob: download.id).path,
-            "subtitle_languages": Self.subtitleLanguages,
+            "audio_only": download.kind == .audio,
+            "subtitles": download.includesSubtitles,
         ])
-    }
-
-    /// The languages to download subtitles in: the first two that the user prefers ("fr", "en").
-    private static var subtitleLanguages: [String] {
-        var codes: [String] = []
-        for identifier in Locale.preferredLanguages {
-            guard let code = Locale.Language(identifier: identifier).languageCode?.identifier,
-                  !codes.contains(code) else { continue }
-            codes.append(code)
-            if codes.count == 2 { break }
-        }
-        return codes.isEmpty ? ["en"] : codes
     }
 
     /// Drops what the app keeps about a download besides its file: its thumbnail.
@@ -425,7 +415,7 @@ final class DownloadManager {
         if let task = thumbnailTasks.removeValue(forKey: download.id) {
             await task.value
         }
-        if download.thumbnail == nil {
+        if download.thumbnail == nil, download.kind == .video {
             download.thumbnail = await Thumbnails.frame(of: file)
         }
         // Unless it was removed from the list in the meantime.
@@ -458,7 +448,8 @@ final class DownloadManager {
         downloads = records.compactMap { record in
             let file = outputDirectory.appending(path: record.fileName)
             guard fileManager.fileExists(atPath: file.path) else { return nil }
-            let download = Download(id: record.id, url: record.url, createdAt: record.createdAt)
+            let download = Download(id: record.id, url: record.url, kind: record.kind ?? .video,
+                                    includesSubtitles: !(record.subtitleFiles ?? []).isEmpty, createdAt: record.createdAt)
             download.title = record.title
             download.uploader = record.uploader
             download.duration = record.duration
@@ -480,7 +471,7 @@ final class DownloadManager {
         let records = downloads.compactMap { download -> LibraryRecord? in
             guard let file = download.file else { return nil }
             return LibraryRecord(
-                id: download.id, url: download.url, title: download.title, uploader: download.uploader,
+                id: download.id, url: download.url, kind: download.kind, title: download.title, uploader: download.uploader,
                 duration: download.duration, height: download.height, fileName: file.lastPathComponent,
                 subtitleFiles: download.subtitles.map(\.lastPathComponent), fileSize: download.totalBytes,
                 createdAt: download.createdAt, finishedAt: download.finishedAt
@@ -507,6 +498,8 @@ final class DownloadManager {
 nonisolated struct LibraryRecord: Codable {
     var id: String
     var url: String
+    /// Optional, as libraries saved by the version without audio downloads don't have it.
+    var kind: Download.Kind?
     var title: String?
     var uploader: String?
     var duration: Double?

@@ -16,7 +16,7 @@ struct ThumbnailView: View {
                         .scaledToFill()
                         .transition(.opacity)
                 } else {
-                    ThumbnailPlaceholder(seed: download.url)
+                    ThumbnailPlaceholder(kind: download.kind, seed: download.url)
                         .transition(.opacity)
                 }
             }
@@ -26,6 +26,7 @@ struct ThumbnailView: View {
 }
 
 struct ThumbnailPlaceholder: View {
+    let kind: Download.Kind
     /// Picks the colors, so that a download keeps the same ones.
     let seed: String
 
@@ -42,7 +43,7 @@ struct ThumbnailPlaceholder: View {
         let colors = palette
         LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay {
-                Image(systemName: "play.rectangle.fill")
+                Image(systemName: kind == .audio ? "waveform" : "play.rectangle.fill")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(.white.opacity(0.75))
             }

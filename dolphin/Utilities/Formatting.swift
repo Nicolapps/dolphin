@@ -49,7 +49,9 @@ extension Download {
         if let source = uploader ?? site {
             parts.append(source)
         }
-        if let height {
+        if kind == .audio {
+            parts.append(String(localized: "Audio"))
+        } else if let height {
             parts.append(Formatting.resolution(height: height))
         }
         if let totalBytes {

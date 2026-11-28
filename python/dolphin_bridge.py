@@ -123,6 +123,8 @@ _VIDEO_FORMAT = '/'.join([
     'b',
 ])
 
+_AUDIO_FORMAT = 'ba[acodec^=mp4a][ext=m4a][protocol^=http]/ba[ext=m4a]/ba[ext=mp4]/ba/b'
+
 
 class _Logger:
     def __init__(self, job_id):
@@ -151,6 +153,7 @@ def _download(job):
     output_dir = job['output_dir']
     os.makedirs(output_dir, exist_ok=True)
 
+    audio_only = bool(job.get('audio_only'))
     # The streams being downloaded (video and audio, or just one) and their sizes in bytes, where
     # known, to report progress across all of them.
     stream = {'index': 0, 'sizes': [None], 'last_emit': 0.0}
@@ -177,7 +180,7 @@ def _download(job):
         emit(job_id, 'progress', **_overall_progress(sizes, index, downloaded, total, status))
 
     options = {
-        'format': _VIDEO_FORMAT,
+        'format': _AUDIO_FORMAT if audio_only else _VIDEO_FORMAT,
         'noplaylist': True,
         'logger': _Logger(job_id),
         'progress_hooks': [progress_hook],
@@ -207,7 +210,7 @@ def _download(job):
              uploader=info.get('uploader') or info.get('channel') or info.get('creator'),
              duration=info.get('duration'),
              thumbnails=_thumbnail_urls(info),
-             height=max(heights) if heights else None,
+             height=None if audio_only or not heights else max(heights),
              size=sum(stream['sizes']) if all(stream['sizes']) else None)
         base_name = _safe_file_name(info.get('id') or 'video')
         files = []
@@ -233,7 +236,9 @@ def _download(job):
                 'acodec': selected.get('acodec'),
             })
 
-        subtitles = _download_subtitles(ydl, job_id, info, job.get('subtitle_languages') or [], output_dir, base_name)
+        subtitles = []
+        if job.get('subtitles') and not audio_only:
+            subtitles = _download_subtitles(ydl, job_id, info, formats, output_dir, base_name)
 
     return {
         'id': info.get('id'),
@@ -297,49 +302,67 @@ def _thumbnail_urls(info, limit=4):
 _SUBTITLE_FORMATS = ('json3', 'srt', 'vtt')
 
 
-def _download_subtitles(ydl, job_id, info, languages, output_dir, base_name):
-    """Downloads subtitles in each of the languages, as SubRip files that most players and video
-    editors read. The video's own subtitles come first; automatic ones (YouTube's speech
-    recognition, or its translations) otherwise. Subtitles that fail or don't exist aren't errors:
-    the video is what matters."""
-    chosen = _choose_subtitles(info, languages)
+def _download_subtitles(ydl, job_id, info, formats, output_dir, base_name):
+    """Downloads the subtitles in the language spoken in the video, never a translation, as a
+    SubRip file that most players and video editors read: the video's own subtitles if it has
+    some, automatic ones (YouTube's speech recognition) otherwise. Subtitles that fail or don't
+    exist aren't errors: the video is what matters."""
+    language = _original_language(info, formats)
+    chosen = _choose_subtitles(info, language)
     if not chosen:
+        emit(job_id, 'log', level='info', message=f'No subtitles in the video\'s language ({language or "unknown"})')
         return []
+    language, subtitle, automatic = chosen
+    if job_id in _cancelled:
+        raise JobCancelled()
     emit(job_id, 'status', message='Downloading subtitles')
-    results = []
-    for language, subtitle, automatic in chosen:
-        if job_id in _cancelled:
-            raise JobCancelled()
-        try:
-            cues = _subtitle_cues(subtitle['ext'], _fetch_subtitle(ydl, subtitle))
-        except Exception as e:
-            emit(job_id, 'log', level='warning', message=f'Subtitles in {language} failed: {_describe_error(e)}')
-            continue
-        if not cues:
-            continue
-        path = os.path.join(output_dir, f'{base_name}.{_safe_file_name(language)}.srt')
-        with open(path, 'w', encoding='utf-8') as file:
-            file.write(_subrip(cues))
-        results.append({'path': path, 'language': language, 'automatic': automatic})
-    return results
+    try:
+        cues = _subtitle_cues(subtitle['ext'], _fetch_subtitle(ydl, subtitle))
+    except Exception as e:
+        emit(job_id, 'log', level='warning', message=f'The subtitles failed to download: {_describe_error(e)}')
+        return []
+    if not cues:
+        return []
+    path = os.path.join(output_dir, f'{base_name}.{_safe_file_name(language)}.srt')
+    with open(path, 'w', encoding='utf-8') as file:
+        file.write(_subrip(cues))
+    return [{'path': path, 'language': language, 'automatic': automatic}]
 
 
-def _choose_subtitles(info, languages):
-    """For each language, the best subtitles there are: (language, subtitle, automatic) tuples."""
-    own = info.get('subtitles') or {}
+def _original_language(info, formats):
+    """The language spoken in the video ("en"), or None if there's no telling."""
+    # yt-dlp sets it on audio formats, on YouTube from the original audio track or captions.
+    for selected in formats:
+        if selected.get('acodec') not in (None, 'none') and selected.get('language'):
+            return selected['language']
+    # YouTube's automatic captions in the spoken language, as opposed to their translations.
+    for key in info.get('automatic_captions') or {}:
+        if key.endswith('-orig'):
+            return key.removesuffix('-orig')
+    return info.get('language')
+
+
+def _choose_subtitles(info, language):
+    """The best subtitles in the language, as (language, subtitle, automatic), or None."""
+    own = {key: value for key, value in (info.get('subtitles') or {}).items() if key != 'live_chat'}
     automatic = info.get('automatic_captions') or {}
-    chosen = []
-    for language in languages:
-        subtitle = _best_subtitle(own, _subtitle_keys(own, language))
-        if subtitle:
-            chosen.append((language, subtitle, False))
-            continue
-        # yt-dlp names YouTube's automatic captions in the video's own language "<language>-orig";
-        # "<language>" alone may be a translation.
-        subtitle = _best_subtitle(automatic, [f'{language}-orig', *_subtitle_keys(automatic, language)])
-        if subtitle:
-            chosen.append((language, subtitle, True))
-    return chosen
+    if language is None:
+        # Subtitles in a single language are most likely in the video's.
+        if len(own) != 1:
+            return None
+        key = next(iter(own))
+        subtitle = _best_subtitle(own, [key])
+        return (key, subtitle, False) if subtitle else None
+    language = language.split('-')[0]
+    subtitle = _best_subtitle(own, _subtitle_keys(own, language))
+    if subtitle:
+        return (language, subtitle, False)
+    # YouTube's speech recognition: "<language>-orig", the same captions as "<language>" in the
+    # video's own language, which is all that sites without translations have.
+    subtitle = _best_subtitle(automatic, [f'{language}-orig', language] if language != 'und' else [])
+    if subtitle:
+        return (language, subtitle, True)
+    return None
 
 
 def _subtitle_keys(subtitles, language):

@@ -4,11 +4,13 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Where a download starts: a field for the link and the download button, in Liquid Glass. It
-/// sits at the top of the window on the Mac and the iPad, and at the bottom of the screen on the
-/// iPhone, within reach of a thumb. Downloads are the best video there is, with subtitles.
+/// Where a download starts, in Liquid Glass: a field for the link, two options (audio only, and
+/// subtitles in the video's language), and the download button. It sits at the top of the window
+/// on the Mac and the iPad, and at the bottom of the screen on the iPhone, within reach of a thumb.
 struct ComposerBar: View {
     @Environment(DownloadManager.self) private var manager
+    @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
+    @AppStorage(DownloadOptions.subtitlesKey) private var subtitles = false
     @State private var text = ""
     @FocusState private var isFocused: Bool
 
@@ -18,12 +20,25 @@ struct ComposerBar: View {
     }
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        GlassEffectContainer(spacing: Self.spacing) {
+            HStack(spacing: Self.spacing) {
                 field
+                GlassToggle(title: "Audio Only", systemImage: "music.note", isOn: $audioOnly)
+                GlassToggle(title: "Subtitles in the Video’s Language", systemImage: "captions.bubble",
+                            onSystemImage: "captions.bubble.fill", isOn: $subtitles)
+                    // Audio files have no room for subtitles.
+                    .disabled(audioOnly)
                 downloadButton
             }
         }
+    }
+
+    private static var spacing: CGFloat {
+        #if os(macOS)
+        10
+        #else
+        8
+        #endif
     }
 
     private var field: some View {
@@ -40,7 +55,7 @@ struct ComposerBar: View {
             .keyboardShortcut("l", modifiers: .command)
             .accessibilityHidden(true)
 
-            TextField("Paste a link to a video", text: $text)
+            TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .focused($isFocused)
                 .autocorrectionDisabled()
@@ -80,6 +95,15 @@ struct ComposerBar: View {
         .glassEffect(in: .capsule)
     }
 
+    private var placeholder: LocalizedStringKey {
+        #if os(macOS)
+        "Paste a link to a video"
+        #else
+        // The options leave less room on an iPhone.
+        "Paste a link"
+        #endif
+    }
+
     private var downloadButton: some View {
         Button(action: submit) {
             Image(systemName: "arrow.down")
@@ -99,11 +123,49 @@ struct ComposerBar: View {
     private func submit() {
         guard let link else { return }
         withAnimation(.snappy) {
-            _ = manager.add(url: link.absoluteString)
+            _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
+                            includesSubtitles: subtitles && !audioOnly)
         }
         text = ""
         #if os(iOS)
         isFocused = false
         #endif
+    }
+}
+
+/// The options for new downloads, which the app remembers between launches.
+nonisolated enum DownloadOptions {
+    static let audioOnlyKey = "audioOnly"
+    static let subtitlesKey = "subtitles"
+}
+
+/// An option of the composer, on or off: a disc of glass, with its symbol in the accent color
+/// when it's on.
+private struct GlassToggle: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let title: LocalizedStringKey
+    let systemImage: String
+    var onSystemImage: String?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy) {
+                isOn.toggle()
+            }
+        } label: {
+            Image(systemName: isOn ? onSystemImage ?? systemImage : systemImage)
+                .font(.system(size: Design.composerHeight * 0.36, weight: .semibold))
+                .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: Design.composerHeight, height: Design.composerHeight)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .opacity(isEnabled ? 1 : 0.45)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? Text("On") : Text("Off"))
     }
 }

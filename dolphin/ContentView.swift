@@ -12,6 +12,8 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) private var openURL
     #endif
+    @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
+    @AppStorage(DownloadOptions.subtitlesKey) private var subtitles = false
     @State private var previewURL: URL?
     @State private var detailsDownload: Download?
     @State private var isDropTargeted = false
@@ -115,9 +117,11 @@ struct ContentView: View {
         #endif
     }
 
+    /// Downloads a link dropped onto the window, with the composer's options.
     private func download(_ link: URL) {
         withAnimation(.snappy) {
-            _ = manager.add(url: link.absoluteString)
+            _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
+                            includesSubtitles: subtitles && !audioOnly)
         }
     }
 

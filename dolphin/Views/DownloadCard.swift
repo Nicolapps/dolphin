@@ -47,7 +47,7 @@ struct DownloadCard: View {
         ThumbnailView(download: download)
             .overlay { stateOverlay }
             .overlay(alignment: .bottomTrailing) { durationBadge }
-            .overlay(alignment: .bottomLeading) { subtitlesBadge }
+            .overlay(alignment: .bottomLeading) { kindBadge }
             .clipShape(.rect(cornerRadius: Design.thumbnailCornerRadius, style: .continuous))
             .overlay {
                 // A hairline, so that a light thumbnail doesn't bleed into a light window.
@@ -139,10 +139,18 @@ struct DownloadCard: View {
         }
     }
 
-    /// CC, as on a video player, when subtitles were downloaded with the video.
+    /// A note for audio, or CC, as on a video player, when subtitles came with the video.
     @ViewBuilder
-    private var subtitlesBadge: some View {
-        if !download.subtitles.isEmpty {
+    private var kindBadge: some View {
+        if download.kind == .audio {
+            Image(systemName: "music.note")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(.black.opacity(0.55), in: .circle)
+                .padding(8)
+                .accessibilityLabel("Audio")
+        } else if !download.subtitles.isEmpty {
             Text(verbatim: "CC")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.white)
