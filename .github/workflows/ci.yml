@@ -294,7 +294,7 @@ jobs:
       # Keep this in sync with the target's capabilities.
       - name: Add entitlements
         run: |
-          app="$ARCHIVE_PATH/Products/Applications/dolphin.app"
+          app="$ARCHIVE_PATH/Products/Applications/Dolphin.app"
           entitlements="$RUNNER_TEMP/macos.entitlements"
           plutil -create xml1 "$entitlements"
           # plutil takes a key path, so the dots in the keys are escaped.

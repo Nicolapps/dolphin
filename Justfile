@@ -28,7 +28,7 @@ build-ios config="Debug": bootstrap
 
 # Build, then launch the Mac app
 run config="Debug": (build config)
-    open "{{derived}}/Build/Products/{{config}}/dolphin.app"
+    open "{{derived}}/Build/Products/{{config}}/Dolphin.app"
 
 # Archive a Release build of the Mac app at the current commit and upload it to App Store Connect
 upload: bootstrap
