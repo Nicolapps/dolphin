@@ -1,0 +1,157 @@
+name: Update yt-dlp
+
+# yt-dlp breaks as sites (YouTube first) change, and the app embeds the version pinned in
+# scripts/bootstrap-python.sh. Twice a month, this checks PyPI for a newer yt-dlp and, if there is
+# one, opens a pull request (or updates the open one) from the `update-yt-dlp` branch that pins it,
+# with the yt-dlp-ejs version it requires and the latest certifi (scripts/update-yt-dlp.py).
+#
+# The pull request is opened with a GitHub App's token rather than the workflow's GITHUB_TOKEN:
+# GitHub doesn't run workflows for pull requests opened or pushed with GITHUB_TOKEN, so ci.yml
+# and python.yml wouldn't build and test the update. See docs/ci-cd.md to set up the app.
+#
+# This workflow only ever pushes to the `update-yt-dlp` branch, never to main. It turns on
+# auto-merge, so that GitHub merges the pull request once the checks main requires have passed,
+# which uploads the update to TestFlight.
+
+on:
+  schedule:
+    # The 1st and 15th of each month (cron has no "every two weeks"); run it by hand for a fix
+    # that can't wait.
+    - cron: "37 5 1,15 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: update-yt-dlp
+  cancel-in-progress: false
+
+env:
+  BRANCH: update-yt-dlp
+
+jobs:
+  update:
+    name: Update yt-dlp
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # GITHUB_TOKEN only reads: the app's token pushes the branch and opens the pull request.
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check PyPI
+        id: update
+        run: scripts/update-yt-dlp.py --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the app's settings
+        if: steps.update.outputs.changed == 'true'
+        env:
+          CLIENT_ID: ${{ vars.UPDATE_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.UPDATE_APP_PRIVATE_KEY }}
+        run: |
+          missing=()
+          [ -n "$CLIENT_ID" ] || missing+=("the UPDATE_APP_CLIENT_ID variable")
+          [ -n "$PRIVATE_KEY" ] || missing+=("the UPDATE_APP_PRIVATE_KEY secret")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error title=GitHub App not set up::${missing[*]} not set: can't open the pull request. See docs/ci-cd.md."
+            exit 1
+          fi
+
+      - name: Create the app's token
+        id: app-token
+        if: steps.update.outputs.changed == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.UPDATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.UPDATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Push the branch
+        id: push
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          TITLE: ${{ steps.update.outputs.title }}
+          BODY: ${{ steps.update.outputs.body }}
+        run: |
+          case "$BRANCH" in
+            ""|main|master|refs/*) echo "::error::Refusing to push to '$BRANCH'"; exit 1 ;;
+          esac
+
+          bot="${APP_SLUG}[bot]"
+          bot_id=$(gh api "/users/${bot}" --jq .id)
+          git config user.name "$bot"
+          git config user.email "${bot_id}+${bot}@users.noreply.github.com"
+
+          git switch --create "$BRANCH"
+          git commit --quiet --file - scripts/bootstrap-python.sh <<EOF
+          $TITLE
+
+          $BODY
+          EOF
+          git show --stat HEAD
+
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # Leave the branch alone when it already has these pins, so that its builds don't run
+          # again for nothing.
+          if git fetch --quiet "$remote" "refs/heads/$BRANCH" 2>/dev/null \
+            && git diff --quiet FETCH_HEAD HEAD -- scripts/bootstrap-python.sh; then
+            echo "The $BRANCH branch already has these pins."
+          else
+            # Only ever this branch: a push to main would upload to TestFlight.
+            git push --force "$remote" "HEAD:refs/heads/$BRANCH"
+          fi
+
+      - name: Open the pull request
+        id: pull-request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+          TITLE: ${{ steps.update.outputs.title }}
+          BODY: ${{ steps.update.outputs.body }}
+        run: |
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
+            url=$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          else
+            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" --title "$TITLE" --body "$BODY")
+          fi
+          echo "Pull request: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # GitHub merges the pull request once the checks that main's ruleset requires have passed.
+      # The GraphQL mutation, unlike `gh pr merge --auto`, never merges right away: with no required
+      # checks (or auto-merge off in the repository's settings), it fails, and the pull request
+      # waits for a person. Merged with the app's token, the push to main starts ci.yml, which
+      # uploads to TestFlight.
+      - name: Turn on auto-merge
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          URL: ${{ steps.pull-request.outputs.url }}
+        run: |
+          id=$(gh pr view "$URL" --json id --jq .id)
+          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
+          if gh api graphql -f id="$id" -f query='
+              mutation($id: ID!) {
+                enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE}) {
+                  pullRequest { autoMergeRequest { enabledAt } }
+                }
+              }' >/dev/null; then
+            echo "Auto-merge is on: the pull request merges once its required checks pass." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Auto-merge not on::Allow auto-merge in the repository's settings and require checks on main (see docs/ci-cd.md). The pull request waits for a person."
+          fi

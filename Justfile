@@ -26,6 +26,14 @@ build-ios config="Debug": bootstrap
         -destination "generic/platform=iOS Simulator" -derivedDataPath {{derived}} -quiet \
         CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} build
 
+# Run the Python bridge's tests against the pinned yt-dlp (arguments go to unittest, e.g. -k SubRip)
+test *args:
+    scripts/test-python.sh {{args}}
+
+# Pin the latest yt-dlp, its yt-dlp-ejs and certifi in scripts/bootstrap-python.sh
+update-yt-dlp *args:
+    scripts/update-yt-dlp.py {{args}}
+
 # Build, then launch the Mac app
 run config="Debug": (build config)
     open "{{derived}}/Build/Products/{{config}}/Dolphin.app"

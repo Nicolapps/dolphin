@@ -5,11 +5,38 @@ All automation lives in `.github/workflows`.
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
 | `ci.yml` | pull requests, pushes to `main`, manual dispatch | Downloads Python and yt-dlp (`scripts/bootstrap-python.sh`), then Debug builds of the app for macOS and for the iOS simulator (unsigned). On `main` and manual runs, once the build passes, the `testflight` and `testflight-macos` jobs upload Release builds of the iOS and Mac apps to App Store Connect for TestFlight. |
+| `python.yml` | pull requests, pushes to `main`, manual dispatch | Tests the Python bridge (`scripts/test-python.sh`, `just test`) on Linux with Python 3.14, against the pinned yt-dlp. |
+| `update-yt-dlp.yml` | the 1st and 15th of each month, manual dispatch | Checks PyPI for a new yt-dlp and, if there is one, opens a pull request that pins it (see [Updating yt-dlp](#updating-yt-dlp)). |
 | `workflow-lint.yml` | pull requests, pushes to `main` | Runs [actionlint](https://github.com/rhysd/actionlint) and [zizmor](https://docs.zizmor.sh) against the workflows themselves. |
 
 The macOS jobs run on the `xcode-27` image, which is still a GitHub preview. The project itself is in the Xcode 26 format, so `macos-26` works too; move to `macos-27` once that image is generally available, and drop the label from `.github/actionlint.yaml`.
 
 Dependabot (`.github/dependabot.yml`) keeps the SHA-pinned actions current with a weekly grouped PR.
+
+## Updating yt-dlp
+
+yt-dlp breaks as sites change, YouTube first, and the app embeds the version pinned in `scripts/bootstrap-python.sh`. On the 1st and 15th of each month (or when you run it: `gh workflow run update-yt-dlp.yml`), `update-yt-dlp.yml` runs `scripts/update-yt-dlp.py`, which compares the pin with the latest release on PyPI. When there's a newer one, it pins it, with the `yt-dlp-ejs` version that release requires (the challenge solver `dolphin_jsc.py` runs) and the latest certifi, each with its wheel's URL and SHA-256, and pushes that to the `update-yt-dlp` branch, with a pull request against `main`. A newer release while the pull request is open updates the same branch and pull request. The pull request runs `ci.yml` and `python.yml` like any other, and the workflow turns on auto-merge, so GitHub merges it once the checks that `main` requires have passed; the push to `main` then uploads the update to TestFlight. To hold an update, turn auto-merge off on its pull request. The workflow itself never pushes to `main`.
+
+Auto-merge needs two things in the repository's settings, or the pull request just waits for you (the workflow warns):
+
+- *Settings › General › Pull Requests*: tick **Allow auto-merge**.
+- *Settings › Rules › Rulesets*: a branch ruleset on the default branch with **Require a pull request before merging** (0 approvals, or the update waits for yours) and **Require status checks to pass** with `Build`, `Test`, `actionlint` and `zizmor`. Without required checks, GitHub would have nothing to wait for, so the workflow doesn't turn auto-merge on. Leave the bypass list empty: that also keeps the app from pushing to `main` directly.
+
+`just update-yt-dlp` does the same in your checkout, without the pull request (`just update-yt-dlp --yt-dlp 2026.11.23` pins a given version).
+
+### The GitHub App
+
+GitHub doesn't start workflows for pushes and pull requests made with a workflow's own `GITHUB_TOKEN` (so that workflows can't trigger each other in a loop), so a pull request opened with it wouldn't be built or tested. The workflow opens it with a GitHub App's token instead, which does start them. To set it up, once:
+
+1. [Create a GitHub App](https://github.com/settings/apps/new) (under the account that owns the repository): any name, such as *dolphin-updater*, any homepage URL, **Webhook** unticked, and under *Repository permissions*, **Contents: Read and write** and **Pull requests: Read and write** (Metadata: Read-only comes with them). *Only on this account*.
+2. On the app's page, note the **Client ID**, and under *Private keys*, generate a private key (a `.pem` file).
+3. *Install App* › install it on this repository only.
+4. In the repository's *Settings › Secrets and variables › Actions*, add the variable `UPDATE_APP_CLIENT_ID` with the client ID, and the secret `UPDATE_APP_PRIVATE_KEY` with the whole `.pem` file. With the GitHub CLI: `gh variable set UPDATE_APP_CLIENT_ID --body Iv23…` and `gh secret set UPDATE_APP_PRIVATE_KEY < dolphin-updater.private-key.pem`.
+5. Set up auto-merge as above, then run the workflow once: `gh workflow run update-yt-dlp.yml`.
+
+Until then, the workflow fails with *GitHub App not set up* whenever there's a new yt-dlp. The token it creates only lasts the job, and only has the two permissions above, on this repository. Those would include pushing to `main`, which the workflow doesn't do, and which the ruleset above rules out. Merging with the app's token rather than `GITHUB_TOKEN` matters too: the push to `main` it makes starts `ci.yml`, and so the TestFlight upload.
+
+The other ways around `GITHUB_TOKEN`: a fine-grained personal access token works the same way with less setup (one secret), but it acts as you (the pull requests and commits are yours), expires and has to be renewed, and has your access. Dispatching `ci.yml` on the branch from the workflow would work with `GITHUB_TOKEN`, but `ci.yml`'s manual runs upload to TestFlight.
 
 ## TestFlight
 
@@ -63,4 +90,5 @@ App Store Connect emails you once a build has been processed. In dolphin › Tes
 ```sh
 just build
 just build-ios
+just test
 ```
