@@ -83,9 +83,13 @@ struct QualityMenu: View {
                 .monospacedDigit()
                 .foregroundStyle(resolution.effective == .best && !h264Only ? Color.secondary : Color.accentColor)
                 .padding(.horizontal, 12)
-                .frame(minWidth: Design.composerHeight, minHeight: Design.composerHeight)
+                .frame(minWidth: Design.composerHeight)
+                .frame(height: Design.composerHeight)
                 .contentShape(.capsule)
         }
+        // Without the button style, the Mac draws a pop-up button's bezel around the label,
+        // which makes the menu taller than the composer's other buttons and off-center in its glass.
+        .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
