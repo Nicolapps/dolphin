@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #else
@@ -23,9 +24,30 @@ enum Platform {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([file as NSURL])
         #else
-        if let provider = NSItemProvider(contentsOf: file) {
-            UIPasteboard.general.itemProviders = [provider]
+        UIPasteboard.general.itemProviders = [itemProvider(for: file)]
+        #endif
+    }
+
+    /// A file as an item provider, to drag or copy it into another app.
+    ///
+    /// On macOS, it holds the file's URL too, which is what Finder and file pickers use. On iOS,
+    /// it holds only the file's data: with a file URL as well, as `NSItemProvider(contentsOf:)`
+    /// adds, apps such as Messages and Mail take the URL and paste a `file://` link instead of the
+    /// video.
+    static func itemProvider(for file: URL) -> NSItemProvider {
+        #if os(macOS)
+        return NSItemProvider(contentsOf: file) ?? NSItemProvider(object: file as NSURL)
+        #else
+        let type = (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+            ?? UTType(filenameExtension: file.pathExtension)
+            ?? .data
+        let provider = NSItemProvider()
+        provider.suggestedName = file.deletingPathExtension().lastPathComponent
+        provider.registerFileRepresentation(for: type, visibility: .all, openInPlace: false) { completion in
+            completion(file, false, nil)
+            return nil
         }
+        return provider
         #endif
     }
 

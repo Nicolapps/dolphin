@@ -299,9 +299,7 @@ private struct FileDragHandle: View {
         Color.clear
             .contentShape(.rect(cornerRadius: Design.thumbnailCornerRadius, style: .continuous))
             .onDrag {
-                // The file itself, with its type, which apps that take files accept, and its URL,
-                // which is what Finder and file pickers use.
-                NSItemProvider(contentsOf: file) ?? NSItemProvider(object: file as NSURL)
+                Platform.itemProvider(for: file)
             } preview: {
                 ThumbnailView(download: download)
                     .frame(width: 220)
