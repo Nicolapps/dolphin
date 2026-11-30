@@ -104,7 +104,6 @@ struct ComposerBar: View {
 
     private var field: some View {
         HStack(spacing: 10) {
-            // Also how ⌘L puts the cursor in the field, as in Safari.
             Button {
                 isFocused = true
             } label: {
@@ -113,7 +112,12 @@ struct ComposerBar: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            #if os(iOS)
+            // How ⌘L puts the cursor in the field with a hardware keyboard, as in Safari. On the
+            // Mac, File > Open Location does (`DolphinApp`): focus doesn't reach a field in the
+            // toolbar.
             .keyboardShortcut("l", modifiers: .command)
+            #endif
             .accessibilityHidden(true)
 
             TextField(placeholder, text: $text)
