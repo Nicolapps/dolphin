@@ -71,6 +71,12 @@ final class DownloadManager {
     // MARK: - Downloads
 
     @discardableResult
+    /// Downloads a link with the options of the composer or the share sheet.
+    func add(url: String, options: DownloadOptions) -> Download {
+        add(url: url, kind: options.audioOnly ? .audio : .video, includesSubtitles: options.includesSubtitles,
+            maxHeight: options.maxHeight, allowsAV1: options.allowsAV1)
+    }
+
     func add(url: String, kind: Download.Kind, includesSubtitles: Bool, maxHeight: Int? = nil,
              allowsAV1: Bool = true) -> Download {
         let download = Download(url: url.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind,

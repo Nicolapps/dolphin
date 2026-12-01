@@ -309,9 +309,9 @@ jobs:
       # (ENABLE_OUTGOING_NETWORK_CONNECTIONS) and JIT for JavaScriptCore
       # (RUNTIME_EXCEPTION_ALLOW_JIT), which only apply when Xcode signs, so write them out here
       # and sign locally (no certificate needed); the export then re-signs for the App Store.
-      # The share extension (DolphinShare.appex) needs the App Sandbox too, and nothing else: it
-      # hands links to the app by opening a dolphin:// link. It's inside the app, so it's signed
-      # first. Keep this in sync with the targets' capabilities.
+      # The share extension (DolphinShare.appex) needs the App Sandbox too, and outgoing
+      # connections, for the shared link's preview: it hands links to the app by opening a
+      # dolphin:// link. It's inside the app, so it's signed first. Keep this in sync with the targets' capabilities.
       - name: Add entitlements
         run: |
           app="$ARCHIVE_PATH/Products/Applications/Dolphin.app"
@@ -319,6 +319,7 @@ jobs:
           extension_entitlements="$RUNNER_TEMP/macos-share.entitlements"
           plutil -create xml1 "$extension_entitlements"
           plutil -insert 'com\.apple\.security\.app-sandbox' -bool YES "$extension_entitlements"
+          plutil -insert 'com\.apple\.security\.network\.client' -bool YES "$extension_entitlements"
           codesign --force --sign - --entitlements "$extension_entitlements" "$extension"
           codesign -d --entitlements - "$extension" | grep -F app-sandbox
 

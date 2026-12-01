@@ -9,42 +9,76 @@ import CoreFoundation
 //
 // - On the Mac, an extension can open its app, so the extension opens an app link
 //   (`dolphin://download?url=…`), which launches Dolphin if it isn't running.
-// - On iOS, an extension can't open its app. It drops the link into a folder of the app group
-//   that both share (`SharedInbox`), and the app downloads what's there whenever it becomes
-//   active, or right away if it's running beside the share sheet, as on an iPad.
+// - On iOS, an extension isn't meant to open its app. It drops the link into a folder of the app
+//   group that both share (`SharedInbox`), and the app downloads what's there whenever it becomes
+//   active, or right away if it's running beside the share sheet, as on an iPad. Then it opens
+//   the app anyway, with a workaround App Review would refuse (see `ShareViewController`), which
+//   makes it active.
 //
-// Either way, the app downloads the link with the composer's options.
+// Either way, the app downloads the link with the options chosen in the share sheet.
+
+/// A link shared to Dolphin, with the options chosen in the share sheet, if any: without, the
+/// app downloads it with the composer's.
+nonisolated struct SharedDownload: Codable {
+    var link: URL
+    var options: DownloadOptions?
+}
 
 /// Dolphin's own links: `dolphin://download?url=<link>` downloads a link with the composer's
-/// options. Shortcuts and other apps can open them too.
+/// options, which `audio`, `subtitles`, `resolution` and `h264` (`1` or `0`, and a height for
+/// `resolution`) replace. Shortcuts and other apps can open them too. `dolphin://shared` only
+/// opens the app, which then downloads the links waiting in the shared inbox.
 enum AppLink {
     static let scheme = "dolphin"
 
+    /// Opens the app, from the share extension on iOS.
+    static let shared = URL(string: "\(scheme)://shared")!
+
     /// The app link that downloads a web link.
-    static func download(_ link: URL) -> URL? {
+    static func download(_ link: URL, options: DownloadOptions? = nil) -> URL? {
         // Strictly encoded, so that a link's own query (`&`, `=`, `+`) stays whole.
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         guard let value = link.absoluteString.addingPercentEncoding(withAllowedCharacters: unreserved) else {
             return nil
         }
-        return URL(string: "\(scheme)://download?url=\(value)")
+        var string = "\(scheme)://download?url=\(value)"
+        if let options {
+            string += "&audio=\(options.audioOnly ? 1 : 0)&subtitles=\(options.subtitles ? 1 : 0)"
+                + "&resolution=\(options.resolution.rawValue)&h264=\(options.h264Only ? 1 : 0)"
+        }
+        return URL(string: string)
     }
 
-    /// The web link that an app link downloads, if it's one.
-    static func linkToDownload(in url: URL) -> URL? {
+    /// The web link that an app link downloads, and its options, if it's one.
+    static func sharedDownload(in url: URL) -> SharedDownload? {
         guard url.scheme?.lowercased() == scheme, url.host()?.lowercased() == "download",
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let value = components.queryItems?.first(where: { $0.name == "url" })?.value
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let value = items.first(where: { $0.name == "url" })?.value,
+              let link = URL.webLink(in: value)
         else { return nil }
-        return URL.webLink(in: value)
+        func item(_ name: String) -> String? {
+            items.first { $0.name == name }?.value
+        }
+        // Options given in part fill in from the composer's.
+        let names = ["audio", "subtitles", "resolution", "h264"]
+        guard names.contains(where: { item($0) != nil }) else {
+            return SharedDownload(link: link)
+        }
+        var options = DownloadOptions.saved
+        if let audio = item("audio") { options.audioOnly = audio == "1" }
+        if let subtitles = item("subtitles") { options.subtitles = subtitles == "1" }
+        if let height = item("resolution").flatMap(Int.init) { options.resolution = VideoResolution(rawValue: height) ?? .best }
+        if let h264 = item("h264") { options.h264Only = h264 == "1" }
+        return SharedDownload(link: link, options: options)
     }
 }
 
 #if os(iOS)
 /// Links shared to Dolphin on iPhone and iPad, waiting for the app: a file per link in the app
-/// group's container, which the share extension adds and the app takes.
+/// group's container, which the share extension adds and the app takes. Each holds a
+/// `SharedDownload` in JSON, or, from versions before the share sheet had options, the bare link.
 enum SharedInbox {
-    static let appGroup = "group.dev.ettlin.nicolas.dolphin"
+    nonisolated static let appGroup = "group.dev.ettlin.nicolas.dolphin"
     /// Posted across processes when the share extension adds a link.
     private static let darwinNotification = "dev.ettlin.nicolas.dolphin.shared-link"
     private static let fileExtension = "link"
@@ -55,7 +89,7 @@ enum SharedInbox {
     }
 
     /// Adds a link, for the app to download. In the share extension.
-    static func add(_ link: URL) throws {
+    static func add(_ download: SharedDownload) throws {
         guard let directory else { throw CocoaError(.fileNoSuchFile) }
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -63,7 +97,7 @@ enum SharedInbox {
         // written beside the inbox, then moved in, so that the app never reads half a file.
         let name = "\(Int(Date.now.timeIntervalSince1970 * 1000))-\(UUID().uuidString).\(fileExtension)"
         let temporary = directory.deletingLastPathComponent().appending(path: name)
-        try Data(link.absoluteString.utf8).write(to: temporary)
+        try JSONEncoder().encode(download).write(to: temporary)
         try fileManager.moveItem(at: temporary, to: directory.appending(path: name))
 
         let center = CFNotificationCenterGetDarwinNotifyCenter()
@@ -71,7 +105,7 @@ enum SharedInbox {
     }
 
     /// Takes the links waiting, oldest first, out of the inbox. In the app.
-    static func takeLinks() -> [URL] {
+    static func takeDownloads() -> [SharedDownload] {
         let fileManager = FileManager.default
         guard let directory,
               let names = try? fileManager.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
@@ -82,7 +116,10 @@ enum SharedInbox {
                   // Removed first: a link that stayed would download again each time.
                   (try? fileManager.removeItem(at: file)) != nil
             else { return nil }
-            return URL.webLink(in: String(decoding: data, as: UTF8.self))
+            if let download = try? JSONDecoder().decode(SharedDownload.self, from: data) {
+                return download
+            }
+            return URL.webLink(in: String(decoding: data, as: UTF8.self)).map { SharedDownload(link: $0) }
         }
     }
 

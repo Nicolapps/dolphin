@@ -7,6 +7,13 @@ import AppKit
 struct DolphinApp: App {
     @State private var manager = DownloadManager()
 
+    init() {
+        #if os(iOS)
+        // Before anything reads them: the composer and the share sheet share them.
+        DownloadOptions.moveToAppGroup()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
