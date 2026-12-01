@@ -18,10 +18,10 @@ import UIKit
 /// leaves as little room as an iPhone.
 struct ComposerBar: View {
     @Environment(DownloadManager.self) private var manager
-    @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
-    @AppStorage(DownloadOptions.subtitlesKey) private var subtitles = false
-    @AppStorage(DownloadOptions.resolutionKey) private var resolution = VideoResolution.best
-    @AppStorage(DownloadOptions.h264OnlyKey) private var h264Only = false
+    @AppStorage(DownloadOptions.audioOnlyKey, store: DownloadOptions.store) private var audioOnly = false
+    @AppStorage(DownloadOptions.subtitlesKey, store: DownloadOptions.store) private var subtitles = false
+    @AppStorage(DownloadOptions.resolutionKey, store: DownloadOptions.store) private var resolution = VideoResolution.best
+    @AppStorage(DownloadOptions.h264OnlyKey, store: DownloadOptions.store) private var h264Only = false
     @State private var text = ""
     @FocusState private var isFocused: Bool
     @Namespace private var glass
@@ -190,23 +190,15 @@ struct ComposerBar: View {
     private func submit() {
         guard let link else { return }
         withAnimation(.snappy) {
-            _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
-                            includesSubtitles: subtitles && !audioOnly,
-                            maxHeight: resolution.effective.maxHeight, allowsAV1: !h264Only)
+            _ = manager.add(url: link.absoluteString,
+                            options: DownloadOptions(audioOnly: audioOnly, subtitles: subtitles,
+                                                     resolution: resolution, h264Only: h264Only))
         }
         text = ""
         #if os(iOS)
         isFocused = false
         #endif
     }
-}
-
-/// The options for new downloads, which the app remembers between launches.
-nonisolated enum DownloadOptions {
-    static let audioOnlyKey = "audioOnly"
-    static let subtitlesKey = "subtitles"
-    static let resolutionKey = "resolution"
-    static let h264OnlyKey = "h264Only"
 }
 
 /// An option of the composer, on or off: a disc of glass, with its symbol in the accent color

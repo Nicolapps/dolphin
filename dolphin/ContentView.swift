@@ -12,10 +12,6 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) private var openURL
     #endif
-    @AppStorage(DownloadOptions.audioOnlyKey) private var audioOnly = false
-    @AppStorage(DownloadOptions.subtitlesKey) private var subtitles = false
-    @AppStorage(DownloadOptions.resolutionKey) private var resolution = VideoResolution.best
-    @AppStorage(DownloadOptions.h264OnlyKey) private var h264Only = false
     @State private var previewURL: URL?
     @State private var detailsDownload: Download?
     @State private var isDropTargeted = false
@@ -76,10 +72,11 @@ struct ContentView: View {
             }
         }
         // Links shared from other apps (see Shared/SharedLinks.swift): on the Mac, the share
-        // extension opens an app link; on iOS, it leaves the link in the shared inbox.
+        // extension opens an app link; on iOS, it leaves the link in the shared inbox, which the
+        // app empties as it becomes active.
         .onOpenURL { url in
-            if let link = AppLink.linkToDownload(in: url) {
-                download(link)
+            if let shared = AppLink.sharedDownload(in: url) {
+                download(shared.link, options: shared.options)
             }
         }
         // In the window that's open, rather than in a new one.
@@ -153,21 +150,19 @@ struct ContentView: View {
     }
     #endif
 
-    /// Downloads a link dropped onto the window or shared from another app, with the composer's
-    /// options.
-    private func download(_ link: URL) {
+    /// Downloads a link dropped onto the window or shared from another app, with the options
+    /// chosen in the share sheet, or else the composer's.
+    private func download(_ link: URL, options: DownloadOptions? = nil) {
         withAnimation(.snappy) {
-            _ = manager.add(url: link.absoluteString, kind: audioOnly ? .audio : .video,
-                            includesSubtitles: subtitles && !audioOnly,
-                            maxHeight: resolution.effective.maxHeight, allowsAV1: !h264Only)
+            _ = manager.add(url: link.absoluteString, options: options ?? .saved)
         }
     }
 
     #if os(iOS)
     /// Downloads the links shared to Dolphin while it wasn't active, in the order they came.
     private func downloadSharedLinks() {
-        for link in SharedInbox.takeLinks() {
-            download(link)
+        for shared in SharedInbox.takeDownloads() {
+            download(shared.link, options: shared.options)
         }
     }
     #endif
