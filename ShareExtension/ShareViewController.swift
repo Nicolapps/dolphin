@@ -455,10 +455,13 @@ struct ShareView: View {
             .controlSize(.large)
             .disabled(!model.state.isReady)
 
-            Text(model.state.isAdded ? "Starts as soon as you open Dolphin" : "Opens Dolphin")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .contentTransition(.opacity)
+            // Only when Dolphin couldn't be opened, and the link waits for it.
+            if model.state.isAdded {
+                Text("Starts as soon as you open Dolphin")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
