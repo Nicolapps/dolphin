@@ -111,6 +111,12 @@ struct ComposerBar: View {
         #endif
     }
 
+    /// Whether the field shows the video's site under its title rather than beside it: where the
+    /// field is narrow, as the options button doesn't name the options there either.
+    private var stacksPreview: Bool {
+        !showsSummary
+    }
+
     private static var spacing: CGFloat {
         #if os(macOS)
         10
@@ -202,17 +208,35 @@ struct ComposerBar: View {
     private static let thumbnailInset: CGFloat = 5
 
     /// The video in the field: its thumbnail, title and site, as in the share sheet.
+    /// On one line where the field is wide (the Mac, a full-width iPad): the title, then the site.
+    /// On two where it's narrow (the iPhone), which leaves the title the field's whole width: the
+    /// field is taller there, with room for the site under the title.
     private func previewLabel(_ preview: LinkPreview) -> some View {
         HStack(spacing: 9) {
             thumbnail(preview)
-            let title = Text(preview.title ?? preview.link.displayHost)
-                .fontWeight(.semibold)
-                .foregroundStyle(.primary)
-            let site = Text(verbatim: "· \(preview.link.displayHost)")
-                .foregroundStyle(.secondary)
-            Text("\(title) \(site)")
+            let title = preview.title ?? preview.link.displayHost
+            let site = preview.link.displayHost
+            if stacksPreview {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(site)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 .lineLimit(1)
                 .truncationMode(.tail)
+            } else {
+                let titleText = Text(title)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                let siteText = Text(verbatim: "· \(site)")
+                    .foregroundStyle(.secondary)
+                Text("\(titleText) \(siteText)")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
