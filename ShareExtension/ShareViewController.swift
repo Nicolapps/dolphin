@@ -1,5 +1,4 @@
 import Foundation
-import LinkPresentation
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -11,10 +10,8 @@ import UIKit
 
 #if os(macOS)
 typealias PlatformViewController = NSViewController
-typealias PlatformImage = NSImage
 #else
 typealias PlatformViewController = UIViewController
-typealias PlatformImage = UIImage
 #endif
 
 /// Dolphin in other apps' share sheets (Safari, YouTube, the Mac's Share menu): finds the link in
@@ -243,29 +240,14 @@ final class ShareModel {
 
     var state = State.reading
     /// The page's title and image, once the preview has loaded, if it has them.
-    var title: String?
-    var image: PlatformImage?
+    var preview: LinkPreview?
 
     /// Saved as they change (`ShareView`): on iOS, they're the composer's too.
     var options = DownloadOptions.saved
 
     /// The page's title and image, as Messages shows them.
     func loadPreview(of link: URL) async {
-        let provider = LPMetadataProvider()
-        provider.timeout = 10
-        guard let metadata = try? await provider.startFetchingMetadata(for: link) else { return }
-        title = metadata.title
-        if let imageProvider = metadata.imageProvider ?? metadata.iconProvider {
-            image = await Self.image(from: imageProvider)
-        }
-    }
-
-    nonisolated private static func image(from provider: NSItemProvider) async -> PlatformImage? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<PlatformImage?, Never>) in
-            _ = provider.loadObject(ofClass: PlatformImage.self) { image, _ in
-                continuation.resume(returning: image as? PlatformImage)
-            }
-        }
+        preview = await LinkPreview.load(link)
     }
 }
 
@@ -299,7 +281,6 @@ struct ShareView: View {
         }
         .animation(.snappy, value: model.state.phase)
         .onChange(of: model.options) {
-            model.options.keepToH264Resolutions()
             model.options.save()
         }
     }
@@ -345,32 +326,7 @@ struct ShareView: View {
                 preview(link)
             }
             Section {
-                Picker("Download", selection: $model.options.audioOnly) {
-                    Label("Video", systemImage: "film").tag(false)
-                    Label("Audio Only", systemImage: "music.note").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                Group {
-                    Picker("Quality", selection: $model.options.resolution) {
-                        ForEach(model.options.availableResolutions) { resolution in
-                            Text(resolution.title).tag(resolution)
-                        }
-                    }
-                    if VideoDecoding.supportsAV1 {
-                        Toggle(isOn: $model.options.h264Only) {
-                            Text("Most Compatible")
-                            Text("H.264, plays everywhere, up to 1080p")
-                        }
-                    }
-                    Toggle(isOn: $model.options.subtitles) {
-                        Text("Subtitles")
-                        Text("In the language spoken in the video")
-                    }
-                }
-                // Audio has no resolution, and audio files have no room for subtitles.
-                .disabled(model.options.audioOnly)
+                DownloadOptionsFields(options: $model.options)
             }
         }
         .formStyle(.grouped)
@@ -382,8 +338,8 @@ struct ShareView: View {
             ZStack {
                 Rectangle()
                     .fill(.quaternary)
-                if let image = model.image {
-                    previewImage(image)
+                if let image = model.preview?.image {
+                    Image(platformImage: image)
                         .resizable()
                         .scaledToFill()
                         .transition(.opacity)
@@ -397,18 +353,18 @@ struct ShareView: View {
             .clipShape(.rect(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(model.title ?? link.host() ?? link.absoluteString)
+                Text(model.preview?.title ?? link.displayHost)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
-                Label(displayHost(link), systemImage: "link")
+                Label(link.displayHost, systemImage: "link")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .animation(.smooth, value: model.title)
-        .animation(.smooth, value: model.image)
+        .animation(.smooth, value: model.preview?.title)
+        .animation(.smooth, value: model.preview?.image)
         .accessibilityElement(children: .combine)
     }
 
@@ -418,19 +374,6 @@ struct ShareView: View {
         #else
         112
         #endif
-    }
-
-    private func previewImage(_ image: PlatformImage) -> Image {
-        #if os(macOS)
-        Image(nsImage: image)
-        #else
-        Image(uiImage: image)
-        #endif
-    }
-
-    private func displayHost(_ link: URL) -> String {
-        let host = link.host() ?? link.absoluteString
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     #if os(iOS)
