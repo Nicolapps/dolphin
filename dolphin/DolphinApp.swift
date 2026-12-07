@@ -27,7 +27,7 @@ struct DolphinApp: App {
             CommandGroup(replacing: .newItem) {
                 // As in Safari: ⌘L puts the cursor in the link field.
                 Button("Open Location…") {
-                    focusComposer()
+                    NotificationCenter.default.post(name: .editComposerLink, object: nil)
                 }
                 .keyboardShortcut("l", modifiers: .command)
                 Button("Show Downloads in Finder") {
@@ -38,24 +38,4 @@ struct DolphinApp: App {
         }
         #endif
     }
-
-    #if os(macOS)
-    /// Puts the cursor in the composer's link field, in the toolbar. `@FocusState` doesn't
-    /// reach a field there, so this asks the window directly.
-    private func focusComposer() {
-        let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.toolbar != nil }
-        guard let window,
-              let field = window.toolbar?.items.lazy.compactMap({ $0.view.flatMap(Self.textField(in:)) }).first
-        else { return }
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(field)
-    }
-
-    private static func textField(in view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField, field.isEditable {
-            return field
-        }
-        return view.subviews.lazy.compactMap(textField(in:)).first
-    }
-    #endif
 }

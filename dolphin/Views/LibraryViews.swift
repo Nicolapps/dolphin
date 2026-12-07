@@ -8,7 +8,7 @@ struct EmptyLibraryView: View {
             Image(systemName: "water.waves")
                 .font(.system(size: 36, weight: .medium))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(.tint)
+                .foregroundStyle(.primary)
                 .frame(width: 84, height: 84)
                 .glassEffect(in: .circle)
             VStack(spacing: 6) {
@@ -36,8 +36,8 @@ struct EmptyLibraryView: View {
 struct DropTargetOverlay: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [10, 7]))
-            .background(Color.accentColor.opacity(0.08), in: .rect(cornerRadius: 24, style: .continuous))
+            .strokeBorder(Color.primary, style: StrokeStyle(lineWidth: 2.5, dash: [10, 7]))
+            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 24, style: .continuous))
             .overlay {
                 Label("Drop to Download", systemImage: "arrow.down.circle.fill")
                     .font(.headline)
