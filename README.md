@@ -26,4 +26,4 @@ just run         # build and launch the Mac app
 just test        # run the Python tests
 ```
 
-Then open `dolphin.xcodeproj` in Xcode to run it on iOS. See [docs/development.md](docs/development.md) for how it works, and [docs/ci-cd.md](docs/ci-cd.md) and [docs/altstore.md](docs/altstore.md) for CI, TestFlight and AltStore.
+Then open `dolphin.xcodeproj` in Xcode to run it on iOS. See [docs/development.md](docs/development.md) for more on building, and [docs/ci-cd.md](docs/ci-cd.md) and [docs/altstore.md](docs/altstore.md) for CI, TestFlight and AltStore.
