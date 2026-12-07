@@ -4,8 +4,9 @@ All automation lives in `.github/workflows`.
 
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
-| `ci.yml` | pull requests, pushes to `main`, manual dispatch | Downloads Python and yt-dlp (`scripts/bootstrap-python.sh`), then Debug builds of the app for macOS and for the iOS simulator (unsigned). On `main` and manual runs, once the build passes, the `testflight` and `testflight-macos` jobs upload Release builds of the iOS and Mac apps to App Store Connect for TestFlight. |
-| `python.yml` | pull requests, pushes to `main`, manual dispatch | Tests the Python bridge (`scripts/test-python.sh`, `just test`) on Linux with Python 3.14, against the pinned yt-dlp. |
+| `ci.yml` | pull requests, pushes to `main`, manual dispatch | Downloads Python and yt-dlp (`scripts/bootstrap-python.sh`), then Debug builds of the app for macOS and for the iOS simulator (unsigned). On `main` and manual runs, once the build passes, the `testflight` and `testflight-macos` jobs upload Release builds of the iOS and Mac apps to App Store Connect for TestFlight, and the `altstore` job builds an IPA for AltStore Classic (see [AltStore](altstore.md)). |
+| `altstore-pal.yml` | manual dispatch, with a version | Publishes a version Apple has notarized to the AltStore PAL source (see [AltStore](altstore.md)). |
+| `python.yml` | pull requests, pushes to `main`, manual dispatch | Tests the Python bridge and `scripts/altstore.py` (`scripts/test-python.sh`, `just test`) on Linux with Python 3.14, against the pinned yt-dlp. |
 | `update-yt-dlp.yml` | the 1st and 15th of each month, manual dispatch | Checks PyPI for a new yt-dlp and, if there is one, opens a pull request that pins it (see [Updating yt-dlp](#updating-yt-dlp)). |
 | `workflow-lint.yml` | pull requests, pushes to `main` | Runs [actionlint](https://github.com/rhysd/actionlint) and [zizmor](https://docs.zizmor.sh) against the workflows themselves. |
 

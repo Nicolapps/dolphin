@@ -78,9 +78,10 @@ enum AppLink {
 /// group's container, which the share extension adds and the app takes. Each holds a
 /// `SharedDownload` in JSON, or, from versions before the share sheet had options, the bare link.
 enum SharedInbox {
-    nonisolated static let appGroup = "group.dev.ettlin.nicolas.dolphin"
-    /// Posted across processes when the share extension adds a link.
-    private static let darwinNotification = "dev.ettlin.nicolas.dolphin.shared-link"
+    nonisolated static let appGroup = AppGroup.identifier
+    /// Posted across processes when the share extension adds a link. Named after the app group,
+    /// so that another copy of Dolphin (one from TestFlight beside one from AltStore) isn't told.
+    private static let darwinNotification = "\(appGroup).shared-link"
     private static let fileExtension = "link"
 
     private static var directory: URL? {

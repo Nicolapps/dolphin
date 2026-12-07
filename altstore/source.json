@@ -1,0 +1,24 @@
+{
+  "name": "Dolphin",
+  "identifier": "dev.ettlin.nicolas.dolphin.source",
+  "subtitle": "Download videos on iPhone and iPad.",
+  "description": "Dolphin downloads videos from the web with an embedded copy of yt-dlp. Paste a link, or share a page to Dolphin from Safari or YouTube.",
+  "tintColor": "#0A85D9",
+  "featuredApps": ["dev.ettlin.nicolas.dolphin"],
+  "apps": [
+    {
+      "name": "Dolphin",
+      "bundleIdentifier": "dev.ettlin.nicolas.dolphin",
+      "developerName": "Nicolas Ettlin",
+      "subtitle": "Download videos with yt-dlp.",
+      "localizedDescription": "Paste a link into the bar at the bottom of the screen, or share a page or a link to Dolphin from Safari, YouTube or any other app, and Dolphin downloads the video, in H.264 (or AV1 above 1080p on devices that decode it), with its sound, as an MP4 in Dolphin's folder in the Files app.\n\nOptions next to the link field cap the resolution, download only the sound (M4A), or also download the subtitles in the video's own language, as a SubRip file.\n\nDownloads keep going when you leave the app, with their progress in a Live Activity.",
+      "category": "utilities",
+      "tintColor": "#0A85D9",
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      },
+      "versions": []
+    }
+  ]
+}

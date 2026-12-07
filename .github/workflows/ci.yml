@@ -2,7 +2,8 @@ name: CI
 
 # Pull requests: build the app for macOS and for the iOS simulator.
 # Pushes to main (and manual runs): the same, then, once the build is green, upload Release builds
-# of the iOS and Mac apps to App Store Connect for TestFlight.
+# of the iOS and Mac apps to App Store Connect for TestFlight, and build an IPA for AltStore Classic
+# (published to AltStore once the ALTSTORE_RELEASES variable is `true`; see docs/altstore.md).
 #
 # Signing: the TestFlight jobs need an App Store Connect API key (run `just setup-testflight`,
 # see docs/ci-cd.md).
@@ -365,3 +366,94 @@ jobs:
       - name: Remove API key
         if: always()
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+  # An IPA for AltStore Classic (docs/altstore.md), which signs the app again on each device with
+  # the user's own Apple ID: so this job needs no App Store Connect key, and the IPA only an ad hoc
+  # signature with the entitlements (scripts/package-ipa.sh). The IPA is kept as an artifact of the
+  # run. Once the ALTSTORE_RELEASES variable is `true`, it's also published: as the asset of a
+  # release of its own (build-<build number>), and in the AltStore source (altstore.json), which
+  # the `altstore` release holds with the icon, at the URL users add to AltStore. Both have to be
+  # public for AltStore to download them, so turn it on once the repository is public.
+  altstore:
+    name: Build for AltStore
+    needs: [build]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: write # the releases
+    # The source lists earlier builds, so two runs mustn't update it at once.
+    concurrency:
+      group: altstore-source
+      cancel-in-progress: false
+    env:
+      ARCHIVE_PATH: build/dolphin-AltStore.xcarchive
+      IPA_PATH: build/Dolphin.ipa
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the build number is the commit count
+
+      - name: Bootstrap Python
+        run: scripts/bootstrap-python.sh
+
+      # The same build number as the TestFlight build of the same commit.
+      - name: Determine version
+        id: version
+        run: |
+          {
+            echo "build_number=$(git rev-list --count HEAD)"
+            echo "commit=$(git rev-parse --short HEAD)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Archive
+        env:
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            -archivePath "$ARCHIVE_PATH" \
+            "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" \
+            "GIT_COMMIT=$COMMIT" \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --renderer github-actions
+
+      - name: Package the IPA
+        run: scripts/package-ipa.sh "$ARCHIVE_PATH" "$IPA_PATH"
+
+      - name: Keep the IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Dolphin-${{ steps.version.outputs.build_number }}-ipa
+          path: ${{ env.IPA_PATH }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish to AltStore
+        if: vars.ALTSTORE_RELEASES == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: scripts/publish-altstore.sh classic
+
+      - name: Summarize
+        env:
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+          PUBLISHED: ${{ vars.ALTSTORE_RELEASES == 'true' }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ "$PUBLISHED" = true ]; then
+            echo "Published build ${BUILD_NUMBER} (${COMMIT}) to AltStore Classic: https://github.com/${REPOSITORY}/releases/download/altstore/altstore.json" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Built the AltStore IPA for build ${BUILD_NUMBER} (${COMMIT}), kept as an artifact of this run. Set the ALTSTORE_RELEASES variable to \`true\` to publish it (docs/altstore.md)." >> "$GITHUB_STEP_SUMMARY"
+          fi
