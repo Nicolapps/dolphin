@@ -262,7 +262,8 @@ struct ComposerBar: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: (height * 16 / 9).rounded(), height: height)
+        // Narrower where the field is (the iPhone), to leave the title more room: cropped to 4:3.
+        .frame(width: (height * (stacksPreview ? 4 / 3 : 16 / 9)).rounded(), height: height)
         // Rounded as the field is on the leading side, where the thumbnail follows its end.
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: height / 2, bottomLeadingRadius: height / 2,
                                           bottomTrailingRadius: 5, topTrailingRadius: 5,
