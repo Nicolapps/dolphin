@@ -2,7 +2,10 @@
 
 Download videos from the web on iPhone, iPad and Mac, powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-<p align="center"><img src="docs/images/iphone.png" width="300" alt="Dolphin on iPhone, with a library of downloaded videos and one still downloading"></p>
+<p align="center">
+  <img src="docs/images/ipad.png" width="560" alt="Dolphin on iPad, with a row of downloaded videos and one still downloading">
+  <img src="docs/images/iphone.png" width="193" alt="Dolphin on iPhone, with a library of downloaded videos and one still downloading">
+</p>
 
 ## Features
 
