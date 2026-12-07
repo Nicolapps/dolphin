@@ -2,7 +2,7 @@
 
 A SwiftUI app for iPhone, iPad and Mac (iOS, iPadOS and macOS 26 or later), built from a single multiplatform target, that downloads videos with an embedded copy of [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-Not for the App Store: Apple doesn't allow apps like this one. Install it from Xcode or TestFlight.
+Not for the App Store: Apple doesn't allow apps like this one. Install it from Xcode, TestFlight or [AltStore](docs/altstore.md) (AltStore Classic anywhere, AltStore PAL in the EU).
 
 ## Using it
 
@@ -53,4 +53,4 @@ just test        # test the Python bridge
 
 `just test` runs the tests in `tests/` (with `unittest`) for `python/dolphin_bridge.py`'s helpers: download progress, thumbnails, and choosing, reading and writing subtitles. It needs only `python3` (the app embeds 3.14, which CI tests with) and downloads the pinned yt-dlp, yt-dlp-ejs and certifi wheels into `build/python-packages/`, without Xcode, so it runs on Linux too. Arguments go to unittest: `just test -k SubRip`.
 
-Every push to `main` is built in CI and uploaded to TestFlight for iOS and macOS. See [docs/ci-cd.md](docs/ci-cd.md) to set up the App Store Connect key (`just setup-testflight`).
+Every push to `main` is built in CI and uploaded to TestFlight for iOS and macOS. See [docs/ci-cd.md](docs/ci-cd.md) to set up the App Store Connect key (`just setup-testflight`). It's also packaged for AltStore Classic, and versions Apple notarizes can be published to AltStore PAL: see [docs/altstore.md](docs/altstore.md) (`just ipa` builds the IPA locally).

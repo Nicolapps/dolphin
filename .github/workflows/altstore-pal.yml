@@ -1,0 +1,103 @@
+name: AltStore PAL
+
+# Publishes a version that Apple has notarized to the AltStore PAL source (docs/altstore.md).
+# Run it by hand once Apple's email says it accepted the version for notarization:
+#
+#     gh workflow run altstore-pal.yml -f version=1.0
+#
+# Apple makes an alternative distribution package (ADP) when it accepts a version: the build,
+# encrypted, for each kind of device, with a manifest Apple signs. This finds the package's ID with
+# the App Store Connect API key the TestFlight jobs use, asks AltStore to fetch the package from
+# Apple, downloads it from AltStore, publishes its files unchanged as the assets of a release
+# (altstore-pal-<version>-<build>), and adds the version to altstore-pal.json in the `altstore`
+# release (scripts/publish-altstore.sh). Running it again for the same version replaces the files.
+#
+# Reads the ALTSTORE_PAL_MARKETPLACE_ID variable: the app's Apple ID, from App Store Connect › App
+# Information. Like the Classic source, the release has to be public for AltStore to download it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The iOS version Apple notarized, such as 1.0
+        required: true
+        type: string
+      adp_id:
+        description: The package's ID, if App Store Connect's API doesn't give it (optional)
+        required: false
+        type: string
+      description:
+        description: What's new, shown in AltStore (optional)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: altstore-source
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Publish to AltStore PAL
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # the releases
+    steps:
+      - name: Check the inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          ADP_ID: ${{ inputs.adp_id }}
+          MARKETPLACE_ID: ${{ vars.ALTSTORE_PAL_MARKETPLACE_ID }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The version must look like 1.0 or 1.0.1."; exit 1; }
+          [[ -z "$ADP_ID" || "$ADP_ID" =~ ^[0-9A-Fa-f-]{36}$ ]] || { echo "::error::The package ID must be a UUID."; exit 1; }
+          [[ "$MARKETPLACE_ID" =~ ^[0-9]+$ ]] || { echo "::error title=ALTSTORE_PAL_MARKETPLACE_ID not set::Set the repository variable to the app's Apple ID (docs/altstore.md)."; exit 1; }
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the package
+        id: adp
+        env:
+          VERSION: ${{ inputs.version }}
+          ADP_ID: ${{ inputs.adp_id }}
+          MARKETPLACE_ID: ${{ vars.ALTSTORE_PAL_MARKETPLACE_ID }}
+          API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          if [ -z "$ADP_ID" ]; then
+            export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            trap 'rm -f "$ASC_KEY_PATH"' EXIT
+            (umask 077 && echo "$API_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH")
+            ADP_ID=$(python3 scripts/altstore.py adp-id --app "$MARKETPLACE_ID" --version "$VERSION")
+          fi
+          echo "id=$ADP_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the package from AltStore
+        env:
+          ADP_ID: ${{ steps.adp.outputs.id }}
+        run: python3 scripts/altstore.py fetch-adp --adp-id "$ADP_ID" --out "$RUNNER_TEMP/adp"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MARKETPLACE_ID: ${{ vars.ALTSTORE_PAL_MARKETPLACE_ID }}
+          DESCRIPTION: ${{ inputs.description }}
+        run: ADP_DIR="$RUNNER_TEMP/adp" scripts/publish-altstore.sh pal
+
+      - name: Summarize
+        env:
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "Published Dolphin ${VERSION} to AltStore PAL: https://github.com/${REPOSITORY}/releases/download/altstore/altstore-pal.json" >> "$GITHUB_STEP_SUMMARY"

@@ -64,6 +64,15 @@ upload-ios: bootstrap
         -allowProvisioningUpdates
     @echo "Uploaded iOS build {{build_number}} ({{commit}})"
 
+# Build an IPA for AltStore Classic, signed ad hoc, at build/Dolphin.ipa (see docs/altstore.md)
+ipa: bootstrap
+    rm -rf {{derived}}/dolphin-AltStore.xcarchive
+    xcodebuild -project "{{project}}" -scheme "{{scheme}}" -configuration Release \
+        -destination "generic/platform=iOS" -derivedDataPath {{derived}} \
+        -archivePath {{derived}}/dolphin-AltStore.xcarchive -quiet CODE_SIGNING_ALLOWED=NO \
+        CURRENT_PROJECT_VERSION={{build_number}} GIT_COMMIT={{commit}} archive
+    scripts/package-ipa.sh {{derived}}/dolphin-AltStore.xcarchive {{derived}}/Dolphin.ipa
+
 # Upload the App Store Connect API key so CI uploads the iOS and Mac apps to TestFlight
 setup-testflight:
     scripts/setup-testflight-secrets.sh

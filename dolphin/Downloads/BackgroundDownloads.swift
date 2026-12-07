@@ -13,10 +13,15 @@ import Foundation
 /// So the first download the user starts submits a task, downloads they start while it runs join
 /// it, and it ends once none of them is left to download.
 ///
-/// Its identifiers are `<bundle ID>.downloads.<UUID>`, which the wildcard identifier in the
-/// Info.plist (`BGTaskSchedulerPermittedIdentifiers`) allows: a launch handler is registered once
+/// Its identifiers are `<bundle ID>.downloads.<UUID>`, which the wildcard identifiers in the
+/// Info.plist (`BGTaskSchedulerPermittedIdentifiers`) allow: a launch handler is registered once
 /// per identifier, just before its request is submitted, and registering an identifier twice
-/// would end the app.
+/// would end the app. Xcode writes the bundle ID into those when it builds the app, so they read
+/// `dev.ettlin.nicolas.dolphin.downloads.*` and `dev.ettlin.nicolas.dolphin.*`. The second is for
+/// AltStore Classic, which installs the app under a bundle ID of its own,
+/// `dev.ettlin.nicolas.dolphin.<team ID>` (see `AppGroup`), and doesn't change the Info.plist's
+/// identifiers: the task's identifier still starts with the bundle ID the app runs as, as the
+/// system wants, and the second wildcard still allows it.
 ///
 /// If the system expires the task, or the user stops it from the Live Activity, the downloads it
 /// covers stop and show as cancelled, so that they can be tried again.
