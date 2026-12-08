@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The privacy manifest of the Python modules that link OpenSSL statically (_ssl and _hashlib).
+	Apple lists OpenSSL among the third-party SDKs that must carry their own privacy manifest
+	(ITMS-91061), and Python-Apple-support ships none, so embed-python.sh copies this one into
+	those modules' frameworks as PrivacyInfo.xcprivacy.
+
+	OpenSSL collects no data and doesn't track. The only required-reason APIs these modules call
+	are stat, fstat and lstat: file timestamps, for files in the app's container (C617.1), such as
+	the certificate bundle.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -95,6 +95,10 @@ iphoneos | iphonesimulator)
         echo "Frameworks/$module.framework/$module" >"${so%.so}.fwork"
         relative="${so#"$CODESIGNING_FOLDER_PATH/"}"
         echo "${relative%.so}.fwork" >"$framework/$module.origin"
+        # The modules that link OpenSSL need a privacy manifest of their own: see the file.
+        case "$module" in
+        _ssl | _hashlib) cp "$PROJECT_DIR/scripts/OpenSSL-PrivacyInfo.xcprivacy" "$framework/PrivacyInfo.xcprivacy" ;;
+        esac
         sign "$framework"
     done
     echo "Moved $(find "$dynload" -name '*.fwork' | wc -l | tr -d ' ') binary modules into frameworks"
